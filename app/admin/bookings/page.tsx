@@ -251,14 +251,21 @@ export default function BookingsManagement() {
   }, [showRescheduleModal, selectedBooking]);
 
   const filteredBookings = bookings.filter((booking) => {
+    const term = searchTerm.toLowerCase();
+    const matchesSeat =
+      (booking.seats || []).some(s => String(s).toLowerCase().includes(term)) ||
+      (booking.passengerList || []).some(p => p.seat?.toLowerCase().includes(term)) ||
+      (booking.returnTrip?.seats || []).some(s => String(s).toLowerCase().includes(term)) ||
+      (booking.returnTrip?.passengers || []).some(p => p.seat?.toLowerCase().includes(term));
     const matchesSearch =
-      booking.passengerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      booking.purchaserName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (booking.passengerList || []).some(p => p.name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      booking.bookingRef.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      booking.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      booking.route.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      booking.time.toLowerCase().includes(searchTerm.toLowerCase());
+      booking.passengerName.toLowerCase().includes(term) ||
+      booking.purchaserName.toLowerCase().includes(term) ||
+      (booking.passengerList || []).some(p => p.name.toLowerCase().includes(term)) ||
+      booking.bookingRef.toLowerCase().includes(term) ||
+      booking.email.toLowerCase().includes(term) ||
+      booking.route.toLowerCase().includes(term) ||
+      booking.time.toLowerCase().includes(term) ||
+      matchesSeat;
     const matchesStatus = statusFilter === "all" ||
       (statusFilter === "pending" ?
         booking.paymentStatus?.toLowerCase() === "pending" :
@@ -713,7 +720,7 @@ export default function BookingsManagement() {
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
               <Input
-                placeholder="Search by name, ref, email, route or time..."
+                placeholder="Search by name, ref, seat, email, route or time..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="pl-10 text-xs sm:text-sm"
@@ -1012,6 +1019,31 @@ export default function BookingsManagement() {
                         <td className="px-3 py-2 whitespace-nowrap">
                           <div className="text-xs sm:text-sm" style={{ color: colors.dark }}>{booking.route}</div>
                           <div className="text-xs" style={{ color: colors.accent }}>{booking.bus}</div>
+                          {booking.seats && booking.seats.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              {booking.seats.map((seat, i) => (
+                                <span
+                                  key={`seat-${i}`}
+                                  className="inline-block px-1.5 py-0 rounded bg-teal-50 text-teal-700 border border-teal-100 text-[10px] font-bold"
+                                >
+                                  {seat}
+                                </span>
+                              ))}
+                              {booking.returnTrip?.seats && booking.returnTrip.seats.length > 0 && (
+                                <>
+                                  <span className="text-[10px] text-blue-400 font-bold" title="Return seats">↩</span>
+                                  {booking.returnTrip.seats.map((seat, i) => (
+                                    <span
+                                      key={`ret-seat-${i}`}
+                                      className="inline-block px-1.5 py-0 rounded bg-blue-50 text-blue-700 border border-blue-100 text-[10px] font-bold"
+                                    >
+                                      {seat}
+                                    </span>
+                                  ))}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap hidden sm:table-cell">
                           <div className="text-xs sm:text-sm" style={{ color: colors.dark }}>
