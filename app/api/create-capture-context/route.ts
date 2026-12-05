@@ -3,6 +3,11 @@ import { prisma } from '@/lib/prisma';
 import cybersourceRestApi from 'cybersource-rest-client';
 import { createBookingWithRetry } from '@/lib/retrybookingservice';
 import * as reservationService from '@/lib/reservationService';
+import { cookies } from 'next/headers';
+import jwt from 'jsonwebtoken';
+
+const AGENT_JWT_SECRET = process.env.JWT_SECRET || "topo123";
+const CONSULTANT_JWT_SECRET = process.env.JWT_SECRET || "changeme-in-production";
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,6 +20,33 @@ export async function POST(request: NextRequest) {
 
     const orderId = body.orderId || Math.floor(100000 + Math.random() * 900000).toString();
     const bookingData = { ...body, orderId };
+
+    // Agent/consultant attribution comes only from verified session cookies —
+    // never from client-sent ids, which could be forged to claim commissions.
+    const cookieStore = await cookies();
+    const agentToken = cookieStore.get('agent_token')?.value;
+    const consultantToken = cookieStore.get('consultant_token')?.value;
+
+    let agentId: string | null = null;
+    let consultantId: string | null = null;
+    if (agentToken) {
+      try {
+        const payload: any = jwt.verify(agentToken, AGENT_JWT_SECRET);
+        agentId = payload?.id || null;
+      } catch {
+        agentId = null;
+      }
+    }
+    if (consultantToken) {
+      try {
+        const payload: any = jwt.verify(consultantToken, CONSULTANT_JWT_SECRET);
+        consultantId = payload?.id || null;
+      } catch {
+        consultantId = null;
+      }
+    }
+    bookingData.agentId = agentId;
+    bookingData.consultantId = consultantId;
 
     // Set up reservations
     const seatsArray = Array.isArray(selectedSeats)
