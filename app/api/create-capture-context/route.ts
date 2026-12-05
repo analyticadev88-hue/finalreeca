@@ -110,11 +110,16 @@ export async function POST(request: NextRequest) {
     const instance = new cybersourceRestApi.UnifiedCheckoutCaptureContextApi(configObj, apiClient);
 
     // Accept the calling page's origin so deploy previews / dev domains work;
-    // always include the configured app URL as well.
+    // always include the configured app URL as well. Localhost (http) is
+    // allowed so the checkout can be tested in local development — Cybersource
+    // echoes these origins into the checkout iframe's frame-ancestors CSP, so
+    // a missing origin means the payment UI silently refuses to render.
     const requestOrigin = request.headers.get('origin');
     const configuredUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://reecabus.co.bw';
     const sanitizedConfigured = configuredUrl.endsWith('/') ? configuredUrl.slice(0, -1) : configuredUrl;
-    const sanitizedOrigin = requestOrigin && /^https:\/\//.test(requestOrigin)
+    const isAllowedOrigin = (origin: string) =>
+      /^https:\/\//.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    const sanitizedOrigin = requestOrigin && isAllowedOrigin(requestOrigin)
       ? requestOrigin.replace(/\/$/, '')
       : null;
     const targetOrigins = [...new Set([sanitizedOrigin, sanitizedConfigured].filter(Boolean))];

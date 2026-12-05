@@ -169,6 +169,7 @@ export default function PaymentGateway({
       const payloadBase64 = captureContext.split('.')[1];
       const payload = JSON.parse(atob(payloadBase64));
       const clientLibraryUrl = payload.ctx[0].data.clientLibrary;
+      console.log('[UPE] capture context targetOrigins:', payload.targetOrigins, '| clientLibrary:', clientLibraryUrl, '| page origin:', window.location.origin);
 
       // 3. Dynamically inject the Unified Checkout script (once)
       if (document.getElementById('cybersource-upe')) {
