@@ -8,6 +8,14 @@ import debounce from 'lodash.debounce';
 // also offers the DPO backup gateway directly.
 const PAYMENT_GATEWAY = (process.env.NEXT_PUBLIC_PAYMENT_GATEWAY || 'cybersource').trim().toLowerCase();
 
+// Reject a promise that takes too long, so a silently-hanging gateway call
+// becomes a visible error instead of a blank box forever.
+const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(label)), ms)),
+  ]);
+
 export interface BookingData {
   tripId: string;
   totalPrice: number;
@@ -58,7 +66,35 @@ export default function PaymentGateway({
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [dpoFallbackAvailable, setDpoFallbackAvailable] = useState(false);
+  const [stage, setStage] = useState('Contacting payment provider…');
+  const [paymentFormReady, setPaymentFormReady] = useState(false);
   const isProcessingRef = useRef(false);
+
+  // Warm up connections to Cybersource hosts so the checkout library and API
+  // calls skip DNS/TLS setup when they fire.
+  useEffect(() => {
+    ['https://api.cybersource.com', 'https://apitest.cybersource.com', 'https://flex.cybersource.com'].forEach((href) => {
+      if (document.querySelector(`link[rel="preconnect"][href="${href}"]`)) return;
+      const link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = href;
+      document.head.appendChild(link);
+    });
+  }, []);
+
+  // Detect when the Cybersource UI has actually rendered into the container,
+  // so the "loading payment form" placeholder can be swapped out.
+  useEffect(() => {
+    if (!showCheckout) return;
+    const interval = setInterval(() => {
+      const container = document.querySelector('#unified-checkout-buttons');
+      if (container && container.children.length > 0) {
+        setPaymentFormReady(true);
+        clearInterval(interval);
+      }
+    }, 300);
+    return () => clearInterval(interval);
+  }, [showCheckout]);
 
   const sessionCreatedRef = useRef(false);
   const upRef = useRef<any>(null);
@@ -127,6 +163,7 @@ export default function PaymentGateway({
       const captureContext = data.captureContext;
       const orderId = data.orderId;
       orderIdRef.current = orderId;
+      setStage('Secure session created — loading payment library…');
 
       // 2. Extract client library URL from capture context JWT
       const payloadBase64 = captureContext.split('.')[1];
@@ -143,6 +180,7 @@ export default function PaymentGateway({
       script.src = clientLibraryUrl;
       script.async = true;
       script.onload = () => {
+        setStage('Payment library loaded — preparing checkout…');
         initializeUnifiedCheckout(captureContext, orderId);
       };
       script.onerror = () => {
@@ -258,15 +296,38 @@ export default function PaymentGateway({
   const initializeUnifiedCheckout = async (captureContext: string, orderId: string) => {
     try {
       const w = window as any;
+      if (typeof w.Accept !== 'function') {
+        throw new Error('UPE_LIBRARY_MISSING');
+      }
+      console.log('[UPE] initializing Unified Checkout session');
       // Accept is a factory returning a Promise (NOT a constructor in this build)
-      const accept = await w.Accept(captureContext);
-      const up = await accept.unifiedPayments();
+      const accept = await withTimeout(Promise.resolve(w.Accept(captureContext)), 20000, 'UPE_INIT_TIMEOUT');
+      const up = await withTimeout(Promise.resolve(accept.unifiedPayments()), 20000, 'UPE_INIT_TIMEOUT');
       upRef.current = up;
+      console.log('[UPE] session ready, rendering payment options');
 
       setIsProcessing(false);
       setShowCheckout(true);
+      setPaymentFormReady(false);
       // Let the containers become visible before the library measures them
       await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Watchdog: if the Cybersource UI renders nothing into the container
+      // (blocked iframe, rejected origin, ...), fail visibly instead of
+      // leaving a blank white box forever.
+      const renderWatchdog = setTimeout(() => {
+        if (!cancelRejectRef.current) return; // show() already settled
+        const container = document.querySelector('#unified-checkout-buttons');
+        if (!container || container.children.length === 0) {
+          console.error('[UPE] payment UI did not render within 20s of show()');
+          try { upRef.current?.hide?.(); } catch {}
+          try { upRef.current?.dispose?.(); } catch {}
+          releasePayment('failed');
+          const reject = cancelRejectRef.current;
+          cancelRejectRef.current = null;
+          reject?.(new Error('UPE_RENDER_TIMEOUT'));
+        }
+      }, 20000);
 
       // Sidebar mode: only paymentSelection is allowed; the payment
       // screen opens as a Cybersource-hosted overlay.
@@ -276,6 +337,7 @@ export default function PaymentGateway({
           containers: { paymentSelection: '#unified-checkout-buttons' },
         }).then(resolve).catch(reject);
       });
+      clearTimeout(renderWatchdog);
       cancelRejectRef.current = null;
       setPaymentProcessing(true);
       const completeResponse = decodeCompleteResult(await up.complete(tt));
@@ -315,6 +377,12 @@ export default function PaymentGateway({
       console.error('Unified Checkout Error:', err?.reason, err?.message, err);
       if (err?.message === 'CANCELLED_BY_USER') {
         setError('You cancelled the payment.');
+      } else if (err?.message === 'UPE_RENDER_TIMEOUT') {
+        setError('The secure payment form could not be loaded on this page. Please try again, or use the backup gateway below.');
+        setDpoFallbackAvailable(true);
+      } else if (err?.message === 'UPE_INIT_TIMEOUT' || err?.message === 'UPE_LIBRARY_MISSING') {
+        setError('The payment provider is not responding. Please try again, or use the backup gateway below.');
+        setDpoFallbackAvailable(true);
       } else {
         setError('Payment was cancelled or could not be completed. Please try again.');
       }
@@ -452,7 +520,7 @@ export default function PaymentGateway({
               Initializing payment gateway...
             </p>
             <p className="text-sm text-gray-600 mt-2 text-center">
-              Please wait while we securely connect.
+              {stage}
             </p>
           </div>
         ) : error ? (
@@ -491,6 +559,14 @@ export default function PaymentGateway({
 
         {/* Cybersource renders the payment-method buttons here; the form
             opens in a hosted sidebar overlay */}
+        {showCheckout && !paymentFormReady && !error && (
+          <div className="flex flex-col items-center justify-center py-6">
+            <Loader2 className="w-8 h-8 text-teal-600 animate-spin mb-3" />
+            <p className="text-sm text-gray-600 text-center">
+              Loading secure payment form…
+            </p>
+          </div>
+        )}
         <div
           id="unified-checkout-buttons"
           className={showCheckout ? 'block min-h-[60px]' : 'hidden'}
