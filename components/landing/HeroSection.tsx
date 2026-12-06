@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { ReactNode } from "react";
 
 interface HeroSectionProps {
@@ -12,13 +11,15 @@ export default function HeroSection({ children }: HeroSectionProps) {
     <section className="bg-white px-4 pb-28 md:pb-36">
       <div className="max-w-[1400px] mx-auto">
         <div className="relative rounded-[2rem] md:rounded-[2.5rem] overflow-hidden h-[620px] md:h-[760px] lg:h-[820px] border border-white/20 shadow-2xl shadow-black/5">
-          <Image
-            src="/images/1.webp"
-            alt="REECA Travel Premium Bus"
-            fill
-            className="object-cover object-center"
-            priority
-            quality={100}
+          <video
+            src="https://zo1zv0g4tz.ufs.sh/f/lfByGtJ28C7IbHzpOnk9QlB83EoGPhZW0F5fydUs1kuzgIp4"
+            poster="/images/1.webp"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            className="absolute inset-0 w-full h-full object-cover object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-black/10" />
 
