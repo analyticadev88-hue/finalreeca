@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * One-time setup: register the payment notification webhook with Cybersource
- * (Notification Subscriptions v2).
+ * (Notification Subscriptions v2 / KMS egress keys).
  *
  * Flow:
- *   1. Create an egress symmetric key (Cybersource generates + stores it)
+ *   1. Create a digital signature key (Cybersource generates + stores it)
  *   2. Discover the product that carries the payment result events
  *   3. Create the webhook subscription pointing at our endpoint
  *
@@ -14,11 +14,8 @@
  * Afterwards save the printed CYBERSOURCE_WEBHOOK_SECRET in the app
  * environment (Vercel + .env) so notifications can be signature-verified.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
-const cybersourceRestApi = require('cybersource-rest-client');
 
 // Load .env / .env.local (same precedence as Next.js: .env.local wins)
 for (const file of ['.env', '.env.local']) {
@@ -46,27 +43,51 @@ if (!CYBERSOURCE_MERCHANT_ID || !CYBERSOURCE_KEY_ID || !CYBERSOURCE_SECRET_KEY) 
   process.exit(1);
 }
 const organizationId = process.env.CYBERSOURCE_ORGANIZATION_ID || CYBERSOURCE_MERCHANT_ID;
-
 const runEnvironment = process.env.CYBERSOURCE_RUN_ENVIRONMENT || 'apitest.cybersource.com';
-const configObj = {
-  authenticationType: 'http_signature',
-  runEnvironment,
-  merchantID: CYBERSOURCE_MERCHANT_ID,
-  merchantKeyId: CYBERSOURCE_KEY_ID,
-  merchantsecretKey: CYBERSOURCE_SECRET_KEY,
-  keyAlias: CYBERSOURCE_MERCHANT_ID,
-  keyPass: CYBERSOURCE_MERCHANT_ID,
-  keyFileName: CYBERSOURCE_MERCHANT_ID,
-  keysDirectory: './',
-  logConfiguration: { enableLog: false, logFileName: 'cybs', logDirectory: 'log', logFileMaxSize: '5242880', loggingLevel: 'error', enableMasking: true },
-};
+const host = runEnvironment;
 
-const apiClient = new cybersourceRestApi.ApiClient();
-const api = new cybersourceRestApi.CreateNewWebhooksApi(configObj, apiClient);
+// Minimal HTTP-signature client per Cybersource's REST auth spec.
+async function cybsRequest(method, path, body) {
+  const bodyText = body === undefined ? '' : JSON.stringify(body);
+  const date = new Date().toUTCString();
+  const digest = 'SHA-256=' + crypto.createHash('sha256').update(bodyText).digest('base64');
 
-const call = (fn, opts) => new Promise((resolve, reject) => {
-  fn.call(api, opts, (error, data) => (error ? reject(error) : resolve(data)));
-});
+  const isGet = method === 'GET';
+  const signedHeaderNames = isGet
+    ? 'host date request-target v-c-merchant-id'
+    : 'host date request-target digest v-c-merchant-id';
+  const signingString = isGet
+    ? `host: ${host}\ndate: ${date}\nrequest-target: ${method.toLowerCase()} ${path}\nv-c-merchant-id: ${CYBERSOURCE_MERCHANT_ID}`
+    : `host: ${host}\ndate: ${date}\nrequest-target: ${method.toLowerCase()} ${path}\ndigest: ${digest}\nv-c-merchant-id: ${CYBERSOURCE_MERCHANT_ID}`;
+
+  const signature = crypto
+    .createHmac('sha256', Buffer.from(CYBERSOURCE_SECRET_KEY, 'base64'))
+    .update(signingString)
+    .digest('base64');
+
+  const headers = {
+    'Content-Type': 'application/json;charset=utf-8',
+    Accept: 'application/hal+json;charset=utf-8',
+    Host: host,
+    Date: date,
+    'v-c-merchant-id': CYBERSOURCE_MERCHANT_ID,
+    Signature: `keyid="${CYBERSOURCE_KEY_ID}", algorithm="HmacSHA256", headers="${signedHeaderNames}", signature="${signature}"`,
+  };
+  if (!isGet) headers.Digest = digest;
+
+  const response = await fetch(`https://${host}${path}`, {
+    method,
+    headers,
+    body: isGet ? undefined : bodyText,
+  });
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  if (!response.ok) {
+    throw new Error(`${method} ${path} → ${response.status}: ${typeof data === 'string' ? data : JSON.stringify(data)}`);
+  }
+  return data;
+}
 
 const WANTED_EVENTS = [
   'pts.v2.payments.result',
@@ -75,20 +96,18 @@ const WANTED_EVENTS = [
 ];
 
 try {
-  console.log(`Registering against ${runEnvironment} for organization ${organizationId}\n`);
+  console.log(`Registering against ${host} for organization ${organizationId}\n`);
 
-  // 1. Egress symmetric key — Cybersource generates and stores it (CREATE)
-  console.log('1/3 Creating egress symmetric key...');
-  const keyResponse = await call(api.saveSymEgressKey, {
-    saveSymEgressKey: {
-      clientRequestAction: 'CREATE',
-      keyInformation: {
-        keyType: 'sharedSecret',
-        provider: 'nrtd',
-        tenant: organizationId,
-        organizationId,
-        expiryDuration: 365,
-      },
+  // 1. Digital signature key — Cybersource generates and stores it (CREATE)
+  console.log('1/3 Creating digital signature key...');
+  const keyResponse = await cybsRequest('POST', '/kms/egress/v2/keys-sym', {
+    clientRequestAction: 'CREATE',
+    keyInformation: {
+      keyType: 'sharedSecret',
+      provider: 'nrtd',
+      tenant: organizationId,
+      organizationId,
+      expiryDuration: 365,
     },
   });
   const keyId = keyResponse?.keyInformation?.keyId;
@@ -101,7 +120,7 @@ try {
 
   // 2. Discover which product carries the payment result events
   console.log('2/3 Discovering subscribable products...');
-  const products = await call(api.findProductsToSubscribe, organizationId);
+  const products = await cybsRequest('GET', `/notification-subscriptions/v2/products/${organizationId}`);
   const productList = Array.isArray(products) ? products : (products?.products || products?._embedded?.products || []);
   let chosen = null;
   for (const product of productList) {
@@ -122,7 +141,7 @@ try {
 
   // 3. Create the webhook subscription
   console.log('3/3 Creating webhook subscription...');
-  const webhook = {
+  const created = await cybsRequest('POST', '/notification-subscriptions/v2/webhooks', {
     name: 'Reeca booking payment notifications',
     description: 'Marks bookings paid when Cybersource reports a final payment state',
     organizationId,
@@ -133,14 +152,13 @@ try {
       config: { keyId },
     },
     retryPolicy: { strategy: 'STANDARD' },
-  };
-  const created = await call(api.notificationSubscriptionsV2WebhooksPost, { createWebhook: webhook });
+  });
   console.log('    created:', JSON.stringify(created, null, 2));
 
   console.log('\nDone. Add this to the app environment (Vercel + .env):');
   console.log(`CYBERSOURCE_WEBHOOK_SECRET=${sharedSecret || '(not returned — check keyInformation in the key response)'}`);
 } catch (error) {
   console.error('Webhook registration failed:');
-  console.error(error?.response?.text || (typeof error === 'object' ? JSON.stringify(error, null, 2) : error));
+  console.error(error?.message || error);
   process.exit(1);
 }
