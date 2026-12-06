@@ -67,7 +67,7 @@ async function cybsRequest(method, path, body) {
 
   const headers = {
     'Content-Type': 'application/json;charset=utf-8',
-    Accept: 'application/hal+json;charset=utf-8',
+    Accept: 'application/json',
     Host: host,
     Date: date,
     'v-c-merchant-id': CYBERSOURCE_MERCHANT_ID,
