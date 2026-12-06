@@ -13,7 +13,7 @@ export default function HeroSection({ children }: HeroSectionProps) {
       <div className="max-w-[1400px] mx-auto">
         <div className="relative rounded-[2rem] md:rounded-[2.5rem] overflow-hidden h-[620px] md:h-[760px] lg:h-[820px] border border-white/20 shadow-2xl shadow-black/5">
           <Image
-            src="/images/h4.jpg"
+            src="/images/cccc.webp"
             alt="REECA Travel Premium Bus"
             fill
             className="object-cover object-center"
