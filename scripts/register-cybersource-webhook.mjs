@@ -84,9 +84,10 @@ try {
       clientRequestAction: 'CREATE',
       keyInformation: {
         keyType: 'sharedSecret',
-        provider: 'CYBS',
+        provider: 'nrtd',
         tenant: organizationId,
         organizationId,
+        expiryDuration: 365,
       },
     },
   });
