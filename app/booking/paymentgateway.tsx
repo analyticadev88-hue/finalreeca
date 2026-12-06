@@ -104,6 +104,27 @@ export default function PaymentGateway({
   const cancelRejectRef = useRef<((e: Error) => void) | null>(null);
   const orderIdRef = useRef<string>('');
 
+  // Tear down the Cybersource checkout UI. The library's own hide()/dispose()
+  // can fail (it throws internally and leaves its overlay covering the page),
+  // so afterwards also remove any leftover Cybersource iframes from the DOM.
+  const teardownCybersourceUi = () => {
+    try { upRef.current?.hide?.(); } catch {}
+    try { upRef.current?.dispose?.(); } catch {}
+    setTimeout(() => {
+      document.querySelectorAll('iframe').forEach((iframe) => {
+        const src = iframe.getAttribute('src') || '';
+        if (src.includes('cybersource.com')) {
+          let el: HTMLElement = iframe as HTMLElement;
+          while (el.parentElement && el.parentElement !== document.body) {
+            el = el.parentElement;
+          }
+          el.remove();
+        }
+      });
+      document.body.style.overflow = '';
+    }, 150);
+  };
+
   const createSession = async (paymentData: BookingData) => {
     if (isProcessingRef.current || sessionCreatedRef.current) return;
     isProcessingRef.current = true;
@@ -277,10 +298,7 @@ export default function PaymentGateway({
           status ||
           'DECLINED';
         console.error('Payment declined by Cybersource:', status, reason);
-        // Dismiss the Cybersource sidebar overlay so the decline message
-        // underneath is actually visible.
-        try { upRef.current?.hide?.(); } catch {}
-        try { upRef.current?.dispose?.(); } catch {}
+        teardownCybersourceUi();
         releasePayment('failed');
         setPaymentProcessing(false);
         setError(`Your payment was declined (${reason}). No money was taken — please try a different card or contact support.`);
@@ -303,6 +321,7 @@ export default function PaymentGateway({
         setError('Payment was cancelled or could not be completed. Please try again.');
       }
       releasePayment(err?.message === 'CANCELLED_BY_USER' ? 'cancelled' : 'failed');
+      teardownCybersourceUi();
       setPaymentProcessing(false);
       setShowCheckout(false);
       setIsProcessing(false);
@@ -449,27 +468,32 @@ export default function PaymentGateway({
             </p>
           </div>
         ) : error ? (
-          <div className="text-center py-6">
-            <div className="text-red-500 mb-4">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <h3 className="text-xl font-bold mt-2">Payment Failed</h3>
-            </div>
-            <p className="text-gray-700 mb-2">{error}</p>
-            <div className="flex justify-center gap-3 mt-6">
-              <button
-                onClick={() => setShowPayment(false)}
-                className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 transition-colors"
-              >
-                Go Back
-              </button>
-              <button
-                onClick={() => window.location.reload()}
-                className="px-4 py-2 bg-teal-600 text-white rounded hover:bg-teal-700 transition-colors"
-              >
+          // Rendered as a top-most fixed overlay: Cybersource's own teardown
+          // can leave its sidebar over the page, and the customer must see
+          // the decline message and the way forward no matter what.
+          <div className="fixed inset-0 z-[2147483647] bg-white flex items-center justify-center px-4">
+            <div className="text-center py-6 max-w-md">
+              <div className="text-red-500 mb-4">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <h3 className="text-xl font-bold mt-2">Payment Failed</h3>
+              </div>
+              <p className="text-gray-700 mb-2">{error}</p>
+              <div className="flex justify-center gap-3 mt-6">
+                <button
+                  onClick={() => setShowPayment(false)}
+                  className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 transition-colors"
+                >
+                  Go Back
+                </button>
+                <button
+                  onClick={() => window.location.reload()}
+                  className="px-4 py-2 bg-teal-600 text-white rounded hover:bg-teal-700 transition-colors"
+                >
                 Try Again
               </button>
+              </div>
             </div>
           </div>
         ) : null}
