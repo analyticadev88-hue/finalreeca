@@ -85,6 +85,7 @@ try {
       keyInformation: {
         keyType: 'sharedSecret',
         provider: 'CYBS',
+        tenant: organizationId,
         organizationId,
       },
     },
