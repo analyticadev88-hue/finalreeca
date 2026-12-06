@@ -80,7 +80,7 @@ const webhook = {
 const apiClient = new cybersourceRestApi.ApiClient();
 const api = new cybersourceRestApi.CreateNewWebhooksApi(configObj, apiClient);
 
-api.createWebhook({ createWebhook: webhook }, (error, data, response) => {
+api.notificationSubscriptionsV2WebhooksPost({ createWebhook: webhook }, (error, data, response) => {
   if (error) {
     console.error('Webhook registration failed:');
     console.error(typeof error === 'object' ? JSON.stringify(error, null, 2) : error);
