@@ -130,10 +130,10 @@ export async function POST(request: NextRequest) {
     captureContextRequest.targetOrigins = targetOrigins;
     captureContextRequest.country = 'BW';
     captureContextRequest.locale = 'en_US';
-    // Pinned client version — 0.36 is the newest this merchant account accepts
-    // (probed against the live API; 0.37+ are rejected). Override via env to
-    // trial newer clients once Cybersource enables them on the account.
-    captureContextRequest.clientVersion = process.env.CYBERSOURCE_UC_CLIENT_VERSION || '0.36';
+    // Pinned client version — 0.35 is the proven-working version for this
+    // merchant account. Override via env to trial newer clients once
+    // Cybersource enables them on the account.
+    captureContextRequest.clientVersion = process.env.CYBERSOURCE_UC_CLIENT_VERSION || '0.35';
     captureContextRequest.allowedPaymentTypes = ['PANENTRY'];
     captureContextRequest.allowedCardNetworks = ['VISA', 'MASTERCARD', 'AMEX', 'DISCOVER'];
     // Required so up.complete() is allowed client-side; CAPTURE = authorize + capture
