@@ -1,7 +1,7 @@
 # Reeca Travel Booking App - Functionality Baseline
 
 **Created:** April 8, 2026  
-**Purpose:** Baseline documentation to verify functionality is not broken during design changes  
+**Purpose:** Baseline documentation to verify functionality is not ybroken during design changes  
 **File Reference:** `app/bookingapp.tsx` (901 lines)
 
 ---
