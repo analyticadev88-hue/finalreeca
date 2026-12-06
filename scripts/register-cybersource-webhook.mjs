@@ -90,6 +90,7 @@ async function cybsRequest(method, path, body) {
 }
 
 const WANTED_EVENTS = [
+  'uc.orders.transactionresults',
   'pts.v2.payments.result',
   'pts.v2.payments.authorizations.result',
   'pts.v2.payments.captures.result',

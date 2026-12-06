@@ -60,12 +60,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    const content = notification?.content || {};
-    const transactionId: string | null = content?.id || null;
-    const orderId: string | null = content?.clientReferenceInformation?.code || null;
-    const notifiedStatus = String(content?.status || '').toUpperCase();
+    const content = notification?.content || notification || {};
+    // Field names differ between classic PTS notifications and Unified
+    // Checkout (uc.orders.transactionresults) payloads — accept both shapes.
+    const transactionId: string | null =
+      content?.id || content?.transactionId || content?.orderInformation?.transactionId || null;
+    const orderId: string | null =
+      content?.clientReferenceInformation?.code ||
+      content?.clientReference ||
+      content?.merchantReference ||
+      null;
+    const notifiedStatus = String(content?.status || content?.transactionStatus || '').toUpperCase();
 
-    console.log(`[CYBS-WEBHOOK] Notification: type=${notification?.notificationType} order=${orderId} tx=${transactionId} status=${notifiedStatus}`);
+    console.log(`[CYBS-WEBHOOK] Notification: type=${notification?.notificationType || notification?.eventType} order=${orderId} tx=${transactionId} status=${notifiedStatus}`);
+    console.log('[CYBS-WEBHOOK] Raw payload:', rawBody.slice(0, 2000));
 
     if (!orderId) {
       // Not one of ours (or no reference) — acknowledge so Cybersource does
