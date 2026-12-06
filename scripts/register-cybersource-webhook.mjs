@@ -125,7 +125,7 @@ try {
   let chosen = null;
   for (const product of productList) {
     const events = product?.events || product?.eventTypes || [];
-    const eventNames = events.map(e => (typeof e === 'string' ? e : e?.eventType)).filter(Boolean);
+    const eventNames = events.map(e => (typeof e === 'string' ? e : (e?.eventType || e?.eventName))).filter(Boolean);
     const matched = WANTED_EVENTS.filter(w => eventNames.includes(w));
     if (matched.length > 0) {
       chosen = { productId: product.productId, eventTypes: matched };
