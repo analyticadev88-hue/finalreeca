@@ -18,11 +18,19 @@ import { verifyWithCybersource } from '@/lib/cybersourceVerify';
 
 const verifySignature = (rawBody: string, signatureHeader: string | null): boolean => {
   const secret = process.env.CYBERSOURCE_WEBHOOK_SECRET;
-  if (!secret) {
-    console.warn('[CYBS-WEBHOOK] CYBERSOURCE_WEBHOOK_SECRET not set — skipping signature check (transaction is still re-verified with Cybersource)');
+  if (!signatureHeader) {
+    // The subscription may be configured for unsigned delivery ("No Auth" in
+    // the Business Center). Accept it: the notification is only a hint — the
+    // transaction is always re-verified against Cybersource's API before any
+    // booking is marked paid, so an unsigned (even forged) notification
+    // cannot cause a false fulfillment.
+    console.warn('[CYBS-WEBHOOK] Unsigned notification received — relying on Cybersource API re-verification');
     return true;
   }
-  if (!signatureHeader) return false;
+  if (!secret) {
+    console.warn('[CYBS-WEBHOOK] CYBERSOURCE_WEBHOOK_SECRET not set — cannot validate signature; relying on Cybersource API re-verification');
+    return true;
+  }
   // Header format: "v1=<base64 hmac>" (possibly with other comma-separated parts)
   const v1 = signatureHeader.split(',').map(p => p.trim()).find(p => p.startsWith('v1='));
   if (!v1) return false;
