@@ -2,12 +2,6 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import debounce from 'lodash.debounce';
 
-// Payment gateway switch: 'cybersource' (default, primary) or 'dpo' (backup).
-// Set NEXT_PUBLIC_PAYMENT_GATEWAY=dpo to route card payments through DPO
-// without a code change. When Cybersource fails at runtime, the error screen
-// also offers the DPO backup gateway directly.
-const PAYMENT_GATEWAY = (process.env.NEXT_PUBLIC_PAYMENT_GATEWAY || 'cybersource').trim().toLowerCase();
-
 // Reject a promise that takes too long, so a silently-hanging gateway call
 // becomes a visible error instead of a blank box forever.
 const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
@@ -76,7 +70,6 @@ export default function PaymentGateway({
   const [showCheckout, setShowCheckout] = useState(false);
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [dpoFallbackAvailable, setDpoFallbackAvailable] = useState(false);
   const [stage, setStage] = useState('Contacting payment provider…');
   const [paymentFormReady, setPaymentFormReady] = useState(false);
   const isProcessingRef = useRef(false);
@@ -145,12 +138,6 @@ export default function PaymentGateway({
         return;
       }
 
-      // Gateway toggle: route card payments through the DPO backup gateway.
-      if (PAYMENT_GATEWAY === 'dpo') {
-        await startDpoPayment(paymentData);
-        return;
-      }
-
       // 1. Fetch Capture Context from backend
       const response = await fetch('/api/create-capture-context', {
         method: 'POST',
@@ -162,7 +149,6 @@ export default function PaymentGateway({
 
       if (!response.ok || data.error) {
         setError(data.error || 'Failed to initialize checkout. Please try again.');
-        setDpoFallbackAvailable(true);
         setIsProcessing(false);
         isProcessingRef.current = false;
         return;
@@ -196,97 +182,17 @@ export default function PaymentGateway({
       };
       script.onerror = () => {
         setError('Failed to load payment gateway. Please check your connection.');
-        setDpoFallbackAvailable(true);
         setIsProcessing(false);
       };
       document.body.appendChild(script);
 
     } catch (err) {
       setError('An unexpected error occurred during payment processing');
-      setDpoFallbackAvailable(true);
       setIsProcessing(false);
       console.error('Payment initiation failed:', err);
     } finally {
       isProcessingRef.current = false;
     }
-  };
-
-  // DPO backup flow: reserve the seats optimistically, create a DPO session
-  // and redirect to the DPO hosted payment page. Used when
-  // NEXT_PUBLIC_PAYMENT_GATEWAY=dpo, or when the user chooses the backup
-  // gateway after a Cybersource failure.
-  const startDpoPayment = async (paymentData: BookingData) => {
-    setIsProcessing(true);
-    setError('');
-    setDpoFallbackAvailable(false);
-    try {
-      // Attempt to reserve seats optimistically for this orderId
-      try {
-        const seatsToReserve = paymentData.selectedSeats || paymentData.departureSeats || [];
-        const res = await fetch('/api/reserve-seat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tripId: paymentData.tripId, seats: seatsToReserve, reservedBy: paymentData.orderId }),
-        });
-        if (res.status === 409) {
-          const err = await res.json();
-          const msg = err?.error || 'Selected seats are no longer available.';
-          setError(msg);
-          setIsProcessing(false);
-          if (onReservationConflict) onReservationConflict(msg);
-          return;
-        }
-        if (!res.ok) {
-          const err = await res.json();
-          setError(err?.error || 'Failed to reserve seats. Please try again.');
-          setIsProcessing(false);
-          return;
-        }
-      } catch (err) {
-        console.warn('Reservation call failed, proceeding without reservation', err);
-      }
-
-      const response = await fetch('/api/create-dpo-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...paymentData,
-          departureSeats: paymentData.departureSeats,
-          returnSeats: paymentData.returnSeats,
-        }),
-      });
-      const data = await response.json();
-      if (data.url) {
-        window.location.href = data.url;
-      } else {
-        setError(data.error || 'Failed to create DPO session. Please try again.');
-        // release reservation if API indicates failure
-        try {
-          await fetch('/api/release-reservation', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tripId: paymentData.tripId, reservedBy: paymentData.orderId }),
-          });
-        } catch (e) {
-          console.warn('Failed to release reservations after DPO failure', e);
-        }
-        setIsProcessing(false);
-      }
-    } catch (err) {
-      setError('An unexpected error occurred during payment processing');
-      setIsProcessing(false);
-      console.error('DPO payment initiation failed:', err);
-    }
-  };
-
-  // Fallback to the DPO backup gateway after a Cybersource failure. Releases
-  // the seats held under the failed Cybersource order and retries with a
-  // fresh orderId so it cannot collide with the abandoned pending booking.
-  const handleDpoFallback = () => {
-    releasePayment('failed');
-    const freshOrderId = Math.floor(100000 + Math.random() * 900000).toString();
-    orderIdRef.current = freshOrderId;
-    startDpoPayment({ ...bookingData, orderId: freshOrderId });
   };
 
   // up.complete() resolves with a JWT STRING (header.payload.signature), not a
@@ -390,11 +296,9 @@ export default function PaymentGateway({
       if (err?.message === 'CANCELLED_BY_USER') {
         setError('You cancelled the payment.');
       } else if (err?.message === 'UPE_RENDER_TIMEOUT') {
-        setError('The secure payment form could not be loaded on this page. Please try again, or use the backup gateway below.');
-        setDpoFallbackAvailable(true);
+        setError('The secure payment form could not be loaded on this page. Please try again.');
       } else if (err?.message === 'UPE_INIT_TIMEOUT' || err?.message === 'UPE_LIBRARY_MISSING') {
-        setError('The payment provider is not responding. Please try again, or use the backup gateway below.');
-        setDpoFallbackAvailable(true);
+        setError('The payment provider is not responding. Please try again.');
       } else {
         setError('Payment was cancelled or could not be completed. Please try again.');
       }
@@ -567,14 +471,6 @@ export default function PaymentGateway({
                 Try Again
               </button>
             </div>
-            {dpoFallbackAvailable && (
-              <button
-                onClick={handleDpoFallback}
-                className="mt-3 px-4 py-2 w-full bg-amber-500 text-white rounded hover:bg-amber-600 transition-colors"
-              >
-                Pay with backup gateway instead
-              </button>
-            )}
           </div>
         ) : null}
 
