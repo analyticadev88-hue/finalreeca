@@ -16,6 +16,17 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promis
     new Promise<T>((_, reject) => setTimeout(() => reject(new Error(label)), ms)),
   ]);
 
+// True once the Cybersource checkout UI exists anywhere on the page. Sidebar
+// mode renders into a Cybersource-owned overlay/iframe, not necessarily into
+// our paymentSelection container, so check document-wide.
+const cybersourceUiRendered = (): boolean => {
+  const container = document.querySelector('#unified-checkout-buttons');
+  if (container && container.children.length > 0) return true;
+  return !!document.querySelector(
+    'iframe[src*="cybersource"], iframe[src*="up.cybersource"], iframe[name*="cybersource"], [class*="cybersource"] iframe'
+  );
+};
+
 export interface BookingData {
   tripId: string;
   totalPrice: number;
@@ -82,13 +93,12 @@ export default function PaymentGateway({
     });
   }, []);
 
-  // Detect when the Cybersource UI has actually rendered into the container,
-  // so the "loading payment form" placeholder can be swapped out.
+  // Detect when the Cybersource UI has actually rendered anywhere on the
+  // page, so the "loading payment form" placeholder can be swapped out.
   useEffect(() => {
     if (!showCheckout) return;
     const interval = setInterval(() => {
-      const container = document.querySelector('#unified-checkout-buttons');
-      if (container && container.children.length > 0) {
+      if (cybersourceUiRendered()) {
         setPaymentFormReady(true);
         clearInterval(interval);
       }
@@ -313,14 +323,15 @@ export default function PaymentGateway({
       // Let the containers become visible before the library measures them
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      // Watchdog: if the Cybersource UI renders nothing into the container
+      // Watchdog: if the Cybersource UI renders nothing anywhere on the page
       // (blocked iframe, rejected origin, ...), fail visibly instead of
-      // leaving a blank white box forever.
+      // leaving a blank white box forever. Sidebar mode renders its UI in a
+      // Cybersource-owned overlay, not necessarily inside our container, so
+      // look document-wide for any Cybersource iframe.
       const renderWatchdog = setTimeout(() => {
         if (!cancelRejectRef.current) return; // show() already settled
-        const container = document.querySelector('#unified-checkout-buttons');
-        if (!container || container.children.length === 0) {
-          console.error('[UPE] payment UI did not render within 20s of show()');
+        if (!cybersourceUiRendered()) {
+          console.error('[UPE] payment UI did not render within 25s of show()');
           try { upRef.current?.hide?.(); } catch {}
           try { upRef.current?.dispose?.(); } catch {}
           releasePayment('failed');
@@ -328,7 +339,7 @@ export default function PaymentGateway({
           cancelRejectRef.current = null;
           reject?.(new Error('UPE_RENDER_TIMEOUT'));
         }
-      }, 20000);
+      }, 25000);
 
       // Sidebar mode: only paymentSelection is allowed; the payment
       // screen opens as a Cybersource-hosted overlay.
@@ -467,10 +478,6 @@ export default function PaymentGateway({
     setIsProcessing(true);
     setShowCheckout(false);
     try {
-      // In a full integration, you would send paymentResult to your backend
-      // to finalize the capture/authorization with the token.
-      // For now, assume webhook handles fulfillment or backend verifies.
-      
       const res = await fetch('/api/unified-checkout-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -483,11 +490,24 @@ export default function PaymentGateway({
 
       if (res.ok) {
         window.location.href = `/payment/success?order_id=${orderId}`;
-      } else {
-        window.location.href = `/payment/failed?order_id=${orderId}`;
+        return;
       }
+
+      // Verification failed (declined by issuer, amount mismatch, gateway
+      // unreachable...). Keep the customer on the page so they can retry
+      // instead of stranding them on a dead-end failure page.
+      const data = await res.json().catch(() => ({}));
+      console.error('Payment verification failed:', res.status, data?.error);
+      setError(
+        `We could not confirm your payment (${data?.error || 'verification failed'}). ` +
+        'If the payment was declined, no money was taken — you can try again with a different card. ' +
+        'If money left your account, contact support with your booking reference.'
+      );
+      setPaymentProcessing(false);
+      setIsProcessing(false);
     } catch (err) {
-      setError('Failed to verify payment.');
+      setError('Failed to verify payment. Please try again, or contact support if the problem persists.');
+      setPaymentProcessing(false);
       setIsProcessing(false);
     }
   };
