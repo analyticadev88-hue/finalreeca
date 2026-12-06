@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import * as reservationService from '@/lib/reservationService';
 import { verifyWithCybersource } from '@/lib/cybersourceVerify';
+import { releaseBookingSeats } from '@/lib/releaseBookingSeats';
 
 // Real server-to-server notification webhook registered with Cybersource
 // (see scripts/register-cybersource-webhook.mjs). Cybersource calls this when
@@ -99,9 +100,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true, message: 'Already recorded' });
     }
 
-    // Only successful final states are candidates for fulfillment; declines
-    // and cancellations just get acknowledged (the browser flow or seat-hold
-    // expiry handles cleanup).
+    // Final failure states: mark the booking failed and free its seats so a
+    // declined payment never keeps holding seats on the bus — even if the
+    // customer closed the browser before the on-page flow could report it.
+    const failureStates = ['DECLINED', 'CANCELLED', 'FAILED', 'EXPIRED', 'VOIDED', 'REVERSED'];
+    if (failureStates.includes(notifiedStatus)) {
+      await prisma.booking.update({
+        where: { id: booking.id },
+        data: { paymentStatus: 'failed' },
+      });
+      try {
+        await releaseBookingSeats(booking);
+      } catch (err: any) {
+        console.warn('[CYBS-WEBHOOK] Failed to release booking seats for order', orderId, err);
+      }
+      try {
+        await reservationService.deleteReservationsByReservedBy(booking.tripId, orderId);
+      } catch (err: any) {
+        console.warn('[CYBS-WEBHOOK] Failed to clean up seat reservations for order', orderId, err);
+      }
+      return NextResponse.json({ received: true });
+    }
+
+    // Only successful final states are candidates for fulfillment; anything
+    // else is just acknowledged.
     const successStates = ['AUTHORIZED', 'CAPTURED', 'PENDING_REVIEW', 'AUTHORIZED_PENDING_REVIEW'];
     if (!successStates.includes(notifiedStatus)) {
       return NextResponse.json({ received: true });

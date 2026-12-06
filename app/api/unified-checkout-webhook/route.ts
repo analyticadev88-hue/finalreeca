@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import * as reservationService from '@/lib/reservationService';
 import { extractTransactionId, verifyWithCybersource } from '@/lib/cybersourceVerify';
+import { releaseBookingSeats } from '@/lib/releaseBookingSeats';
 
 // Browser-called confirmation endpoint (despite the legacy name, Cybersource
 // itself does NOT call this — the real server-to-server notification webhook
@@ -67,6 +68,13 @@ export async function POST(request: NextRequest) {
         where: { id: booking.id },
         data: { paymentStatus: outcome },
       });
+      // Free the seats the booking occupied — a failed/cancelled payment must
+      // not keep holding seats on the bus.
+      try {
+        await releaseBookingSeats(booking);
+      } catch (err: any) {
+        console.warn('Failed to release booking seats for order', orderId, err);
+      }
       try {
         await reservationService.deleteReservationsByReservedBy(booking.tripId, orderId);
       } catch (err: any) {
