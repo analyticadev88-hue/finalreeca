@@ -301,10 +301,10 @@ export default function PaymentGateway({
         console.error('Payment declined by Cybersource:', status, reason);
         teardownCybersourceUi();
         releasePayment('failed');
-        setPaymentProcessing(false);
-        setError(`Your payment was declined (${reason}). No money was taken — please try a different card or contact support.`);
-        setShowCheckout(false);
-        setIsProcessing(false);
+        // Navigate to a dedicated failure screen — a real page change also
+        // clears Cybersource's overlay leftovers, which otherwise cover any
+        // in-page message.
+        window.location.href = `/payment/failed?order_id=${orderId}&reason=${encodeURIComponent(String(reason))}`;
         return;
       }
 

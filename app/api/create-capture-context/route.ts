@@ -48,33 +48,45 @@ export async function POST(request: NextRequest) {
     bookingData.agentId = agentId;
     bookingData.consultantId = consultantId;
 
-    // Set up reservations
-    const seatsArray = Array.isArray(selectedSeats)
-      ? selectedSeats.map((s: any) => (typeof s === 'object' ? s?.seatNumber ?? s : s))
-      : [];
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-    for (const seat of seatsArray) {
-      try {
-        await reservationService.createReservation({ tripId, seatNumber: String(seat), reservedBy: orderId, expiresAt });
-      } catch (err: any) {
-        if (err?.code === 'P2002' || /unique/i.test(err?.message || '')) {
-          return NextResponse.json({ error: `Seat ${seat} is no longer available.` }, { status: 409 });
-        }
-        throw err;
-      }
+    // Reuse an existing pending booking for this orderId (e.g. the customer
+    // retried after a decline and the component re-mounted) instead of
+    // failing on the duplicate — its seat holds and booking already exist.
+    const existingBooking = await prisma.booking.findFirst({ where: { orderId } });
+    if (existingBooking && existingBooking.paymentStatus === 'paid') {
+      return NextResponse.json({ error: 'This booking has already been paid.' }, { status: 409 });
     }
 
-    // Create DB Booking
     let booking;
-    try {
-      booking = await createBookingWithRetry(bookingData);
-    } catch (err: any) {
-      return NextResponse.json({ error: 'Booking creation failed. Please try again.' }, { status: 500 });
-    }
+    if (existingBooking) {
+      booking = existingBooking;
+    } else {
+      // Set up reservations
+      const seatsArray = Array.isArray(selectedSeats)
+        ? selectedSeats.map((s: any) => (typeof s === 'object' ? s?.seatNumber ?? s : s))
+        : [];
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    if (!booking) {
-      return NextResponse.json({ error: 'Booking creation failed. Please try again.' }, { status: 500 });
+      for (const seat of seatsArray) {
+        try {
+          await reservationService.createReservation({ tripId, seatNumber: String(seat), reservedBy: orderId, expiresAt });
+        } catch (err: any) {
+          if (err?.code === 'P2002' || /unique/i.test(err?.message || '')) {
+            return NextResponse.json({ error: `Seat ${seat} is no longer available.` }, { status: 409 });
+          }
+          throw err;
+        }
+      }
+
+      // Create DB Booking
+      try {
+        booking = await createBookingWithRetry(bookingData);
+      } catch (err: any) {
+        return NextResponse.json({ error: 'Booking creation failed. Please try again.' }, { status: 500 });
+      }
+
+      if (!booking) {
+        return NextResponse.json({ error: 'Booking creation failed. Please try again.' }, { status: 500 });
+      }
     }
 
     // Initialize Cybersource — credentials come from env only. Fail fast if
