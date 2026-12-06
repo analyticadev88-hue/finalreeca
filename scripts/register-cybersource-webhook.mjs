@@ -107,7 +107,6 @@ try {
       provider: 'nrtd',
       tenant: organizationId,
       organizationId,
-      expiryDuration: 365,
     },
   });
   const keyId = keyResponse?.keyInformation?.keyId;
