@@ -130,7 +130,13 @@ export async function POST(request: NextRequest) {
     captureContextRequest.targetOrigins = targetOrigins;
     captureContextRequest.country = 'BW';
     captureContextRequest.locale = 'en_US';
-    captureContextRequest.clientVersion = '0.35';
+    // Omitting clientVersion makes Cybersource serve the latest Unified
+    // Checkout client, which renders the current Business Center look & feel
+    // and payment-flow configuration. Pin only if a specific version is
+    // explicitly required via env.
+    if (process.env.CYBERSOURCE_UC_CLIENT_VERSION) {
+      captureContextRequest.clientVersion = process.env.CYBERSOURCE_UC_CLIENT_VERSION;
+    }
     captureContextRequest.allowedPaymentTypes = ['PANENTRY'];
     captureContextRequest.allowedCardNetworks = ['VISA', 'MASTERCARD', 'AMEX', 'DISCOVER'];
     // Required so up.complete() is allowed client-side; CAPTURE = authorize + capture
