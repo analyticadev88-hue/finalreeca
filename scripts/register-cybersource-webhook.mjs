@@ -84,6 +84,7 @@ try {
       clientRequestAction: 'CREATE',
       keyInformation: {
         keyType: 'sharedSecret',
+        provider: 'CYBS',
         organizationId,
       },
     },

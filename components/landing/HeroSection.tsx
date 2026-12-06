@@ -12,7 +12,7 @@ export default function HeroSection({ children }: HeroSectionProps) {
       <div className="max-w-[1400px] mx-auto">
         <div className="relative rounded-[2rem] md:rounded-[2.5rem] overflow-hidden h-[620px] md:h-[760px] lg:h-[820px] border border-white/20 shadow-2xl shadow-black/5">
           <video
-            src="https://zo1zv0g4tz.ufs.sh/f/lfByGtJ28C7IbHzpOnk9QlB83EoGPhZW0F5fydUs1kuzgIp4"
+            src="https://zo1zv0g4tz.ufs.sh/f/lfByGtJ28C7I7hauSPw28ZCqkfLuWO1EQNTFnAXeSK06PUog"
             poster="/images/1.webp"
             autoPlay
             muted
