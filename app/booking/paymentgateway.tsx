@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2 } from 'lucide-react';
 import debounce from 'lodash.debounce';
 
@@ -467,35 +468,39 @@ export default function PaymentGateway({
               {stage}
             </p>
           </div>
-        ) : error ? (
-          // Rendered as a top-most fixed overlay: Cybersource's own teardown
-          // can leave its sidebar over the page, and the customer must see
-          // the decline message and the way forward no matter what.
-          <div className="fixed inset-0 z-[2147483647] bg-white flex items-center justify-center px-4">
-            <div className="text-center py-6 max-w-md">
-              <div className="text-red-500 mb-4">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <h3 className="text-xl font-bold mt-2">Payment Failed</h3>
+        ) : error && typeof document !== 'undefined' ? (
+          // Portaled to the very end of <body> at max z-index: Cybersource's
+          // own teardown can leave its overlay over the page (and at equal
+          // z-index the later element wins), and the customer must see the
+          // decline message and the way forward no matter what.
+          createPortal(
+            <div className="fixed inset-0 z-[2147483647] bg-white flex items-center justify-center px-4">
+              <div className="text-center py-6 max-w-md">
+                <div className="text-red-500 mb-4">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <h3 className="text-xl font-bold mt-2">Payment Failed</h3>
+                </div>
+                <p className="text-gray-700 mb-2">{error}</p>
+                <div className="flex justify-center gap-3 mt-6">
+                  <button
+                    onClick={() => setShowPayment(false)}
+                    className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 transition-colors"
+                  >
+                    Go Back
+                  </button>
+                  <button
+                    onClick={() => window.location.reload()}
+                    className="px-4 py-2 bg-teal-600 text-white rounded hover:bg-teal-700 transition-colors"
+                  >
+                    Try Again
+                  </button>
+                </div>
               </div>
-              <p className="text-gray-700 mb-2">{error}</p>
-              <div className="flex justify-center gap-3 mt-6">
-                <button
-                  onClick={() => setShowPayment(false)}
-                  className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 transition-colors"
-                >
-                  Go Back
-                </button>
-                <button
-                  onClick={() => window.location.reload()}
-                  className="px-4 py-2 bg-teal-600 text-white rounded hover:bg-teal-700 transition-colors"
-                >
-                Try Again
-              </button>
-              </div>
-            </div>
-          </div>
+            </div>,
+            document.body
+          )
         ) : null}
 
         {/* Cybersource renders the payment-method buttons here; the form
