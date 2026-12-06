@@ -130,13 +130,10 @@ export async function POST(request: NextRequest) {
     captureContextRequest.targetOrigins = targetOrigins;
     captureContextRequest.country = 'BW';
     captureContextRequest.locale = 'en_US';
-    // Omitting clientVersion makes Cybersource serve the latest Unified
-    // Checkout client, which renders the current Business Center look & feel
-    // and payment-flow configuration. Pin only if a specific version is
-    // explicitly required via env.
-    if (process.env.CYBERSOURCE_UC_CLIENT_VERSION) {
-      captureContextRequest.clientVersion = process.env.CYBERSOURCE_UC_CLIENT_VERSION;
-    }
+    // Pinned client version — omitting it caused 500s on this account, so pin
+    // explicitly. Override via env to trial newer clients (which render the
+    // Business Center look & feel / flow configuration).
+    captureContextRequest.clientVersion = process.env.CYBERSOURCE_UC_CLIENT_VERSION || '0.35';
     captureContextRequest.allowedPaymentTypes = ['PANENTRY'];
     captureContextRequest.allowedCardNetworks = ['VISA', 'MASTERCARD', 'AMEX', 'DISCOVER'];
     // Required so up.complete() is allowed client-side; CAPTURE = authorize + capture
