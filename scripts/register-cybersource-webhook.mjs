@@ -12,10 +12,26 @@
  * so incoming notifications can be signature-verified.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const cybersourceRestApi = require('cybersource-rest-client');
+
+// Load .env / .env.local (same precedence as Next.js: .env.local wins) so the
+// script picks up the app's Cybersource credentials without manual exports.
+for (const file of ['.env', '.env.local']) {
+  if (!fs.existsSync(file)) continue;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (!match) continue;
+    const [, key, rawValue] = match;
+    const value = rawValue.replace(/^["']|["']$/g, '');
+    if (file === '.env.local' || process.env[key] === undefined) {
+      process.env[key] = value;
+    }
+  }
+}
 
 const notificationUrl = process.argv[2];
 if (!notificationUrl || !/^https:\/\//.test(notificationUrl)) {
