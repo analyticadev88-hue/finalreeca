@@ -12,7 +12,7 @@ const CONSULTANT_JWT_SECRET = process.env.JWT_SECRET || "changeme-in-production"
 export async function POST(request: NextRequest) {
   try {
     const body: any = await request.json();
-    const { totalPrice, userName, userEmail, selectedSeats, tripId, userPhone } = body;
+    const { totalPrice, userName, userEmail, selectedSeats, tripId, userPhone, userAddress } = body;
 
     if (!tripId || !totalPrice || !userName || !userEmail || !selectedSeats?.length) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
@@ -161,6 +161,7 @@ export async function POST(request: NextRequest) {
           lastName: userName.split(' ')[1] || 'N/A',
           email: userEmail,
           country: 'BW',
+          address1: userAddress || 'Gaborone',
           phoneNumber: (userPhone || '0000000000').replace(/\D/g, '').slice(0, 15),
         },
       },
