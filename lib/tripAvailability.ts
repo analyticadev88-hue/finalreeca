@@ -112,7 +112,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
 
   const seatReservationsAll = allRelatedIds.length > 0
     ? await prisma.seatReservation.findMany({
-        where: { tripId: { in: allRelatedIds } },
+        where: { tripId: { in: allRelatedIds }, expiresAt: { gt: new Date() } },
       })
     : [];
 

@@ -135,6 +135,11 @@ export async function POST(req: NextRequest) {
       await updateTripSeats(booking.returnTripId, returnSeats);
     }
 
+    // Remove any payment-flow seat holds associated with this booking's order.
+    await prisma.seatReservation.deleteMany({
+      where: { reservedBy: booking.orderId },
+    });
+
     // Delete passengers first (due to foreign key constraint)
     console.log(`[NULLIFY] Deleting ${booking.passengers.length} passengers`);
     await prisma.passenger.deleteMany({ where: { bookingId } });

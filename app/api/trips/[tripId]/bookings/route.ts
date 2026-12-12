@@ -62,7 +62,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     console.log(`Trip details: ${JSON.stringify(trip)}`);
 
     // Fetch reserved seats from seat source trip
-    const reservations = await prisma.seatReservation.findMany({ where: { tripId: seatSourceId } });
+    const reservations = await prisma.seatReservation.findMany({
+      where: { tripId: seatSourceId, expiresAt: { gt: new Date() } },
+    });
     const reservedSeatNumbers = reservations.map(r => r.seatNumber);
 
     const tempLockedSeats = seatSource?.tempLockedSeats ? seatSource.tempLockedSeats.split(',').filter(Boolean) : [];
