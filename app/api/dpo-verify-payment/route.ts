@@ -31,8 +31,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
     }
 
-    // Already-paid bookings (Cybersource, Stripe, manual) are confirmed —
-    // no need to re-verify against DPO.
+    // Already-paid bookings are confirmed and do not need DPO re-verification.
     if (booking.paymentStatus === 'paid') {
       const confirmedBooking = await prisma.booking.findUnique({
         where: { id: booking.id },
