@@ -7,8 +7,9 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { format } from "date-fns";
-import { Calendar as CalendarIcon, MapPin, Users, Bus } from "lucide-react";
+import { Calendar as CalendarIcon, Loader2, MapPin, Users, Bus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { prefetchTripSearch } from "@/lib/tripSearchPrefetch";
 
 interface BookingFormProps {
   onSearch: (data: any) => void;
@@ -38,6 +39,13 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
   // Days where the bus runs but every seat is taken — selectable, but flagged
   const [soldOutDates, setSoldOutDates] = useState<Set<string>>(new Set());
   const [routeDatesLoaded, setRouteDatesLoaded] = useState(false);
+  const [routeDatesLoading, setRouteDatesLoading] = useState(false);
+  const [availableReturnDates, setAvailableReturnDates] = useState<Set<string>>(new Set());
+  const [soldOutReturnDates, setSoldOutReturnDates] = useState<Set<string>>(new Set());
+  const [returnRouteDatesLoaded, setReturnRouteDatesLoaded] = useState(false);
+  const [returnRouteDatesLoading, setReturnRouteDatesLoading] = useState(false);
+  const [departureCalendarOpen, setDepartureCalendarOpen] = useState(false);
+  const [returnCalendarOpen, setReturnCalendarOpen] = useState(false);
 
   // Fetch bookable dates for the selected route so the calendar can show
   // which days have trips before the user searches.
@@ -46,18 +54,26 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
       setAvailableDepartureDates(new Set());
       setSoldOutDates(new Set());
       setRouteDatesLoaded(false);
+      setRouteDatesLoading(false);
       return;
     }
     let cancelled = false;
+    setAvailableDepartureDates(new Set());
+    setSoldOutDates(new Set());
+    setRouteDatesLoaded(false);
+    setRouteDatesLoading(true);
     const loadDates = async () => {
       try {
         const res = await fetch(
           `/api/trips/available-dates?from=${encodeURIComponent(fromLocation)}&to=${encodeURIComponent(toLocation)}`
         );
-        const data = await res.json();
+        if (!res.ok) throw new Error(`Failed to load trip dates (HTTP ${res.status})`);
+        const data: unknown = await res.json();
+        if (!data || typeof data !== "object") throw new Error("Trip dates response was invalid");
+        const dateData = data as { dates?: unknown; soldOutDates?: unknown };
         if (!cancelled) {
-          const dates = Array.isArray(data?.dates) ? data.dates : [];
-          const soldOut = Array.isArray(data?.soldOutDates) ? data.soldOutDates : [];
+          const dates = Array.isArray(dateData.dates) ? dateData.dates.filter((date): date is string => typeof date === "string") : [];
+          const soldOut = Array.isArray(dateData.soldOutDates) ? dateData.soldOutDates.filter((date): date is string => typeof date === "string") : [];
           setAvailableDepartureDates(new Set(dates));
           setSoldOutDates(new Set(soldOut));
           setRouteDatesLoaded(true);
@@ -69,17 +85,89 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
             return prev;
           });
         }
-      } catch {
+      } catch (error) {
+        console.error("Failed to load departure dates:", error);
         if (!cancelled) {
           setAvailableDepartureDates(new Set());
           setSoldOutDates(new Set());
           setRouteDatesLoaded(false);
         }
+      } finally {
+        if (!cancelled) setRouteDatesLoading(false);
       }
     };
     loadDates();
     return () => { cancelled = true; };
   }, [fromLocation, toLocation]);
+
+  useEffect(() => {
+    if (!isReturnTrip || !fromLocation || !toLocation) {
+      setAvailableReturnDates(new Set());
+      setSoldOutReturnDates(new Set());
+      setReturnRouteDatesLoaded(false);
+      setReturnRouteDatesLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setAvailableReturnDates(new Set());
+    setSoldOutReturnDates(new Set());
+    setReturnRouteDatesLoaded(false);
+    setReturnRouteDatesLoading(true);
+
+    const loadReturnDates = async () => {
+      try {
+        const response = await fetch(
+          `/api/trips/available-dates?from=${encodeURIComponent(toLocation)}&to=${encodeURIComponent(fromLocation)}`
+        );
+        if (!response.ok) throw new Error(`Failed to load return dates (HTTP ${response.status})`);
+        const data: unknown = await response.json();
+        if (!data || typeof data !== "object") throw new Error("Return dates response was invalid");
+        const dateData = data as { dates?: unknown; soldOutDates?: unknown };
+        if (!cancelled) {
+          const dates = Array.isArray(dateData.dates) ? dateData.dates.filter((date): date is string => typeof date === "string") : [];
+          const soldOut = Array.isArray(dateData.soldOutDates) ? dateData.soldOutDates.filter((date): date is string => typeof date === "string") : [];
+          setAvailableReturnDates(new Set(dates));
+          setSoldOutReturnDates(new Set(soldOut));
+          setReturnRouteDatesLoaded(true);
+          setReturnDate((previous) => {
+            if (previous && dates.length > 0 && !dates.includes(format(previous, "yyyy-MM-dd"))) {
+              return undefined;
+            }
+            return previous;
+          });
+        }
+      } catch (error) {
+        console.error("Failed to load return dates:", error);
+        if (!cancelled) {
+          setAvailableReturnDates(new Set());
+          setSoldOutReturnDates(new Set());
+          setReturnRouteDatesLoaded(false);
+        }
+      } finally {
+        if (!cancelled) setReturnRouteDatesLoading(false);
+      }
+    };
+
+    loadReturnDates();
+    return () => { cancelled = true; };
+  }, [fromLocation, toLocation, isReturnTrip]);
+
+  useEffect(() => {
+    if (!fromLocation || !toLocation || !departureDate) return;
+    const departureDateKey = format(departureDate, "yyyy-MM-dd");
+    prefetchTripSearch(fromLocation, toLocation, departureDateKey).catch((error: unknown) => {
+      console.error("Failed to preload departure trips:", error);
+    });
+  }, [fromLocation, toLocation, departureDate]);
+
+  useEffect(() => {
+    if (!isReturnTrip || !fromLocation || !toLocation || !returnDate) return;
+    const returnDateKey = format(returnDate, "yyyy-MM-dd");
+    prefetchTripSearch(toLocation, fromLocation, returnDateKey).catch((error: unknown) => {
+      console.error("Failed to preload return trips:", error);
+    });
+  }, [fromLocation, toLocation, isReturnTrip, returnDate]);
 
   // OR Tambo routes are suspended — keep them out of the search options even
   // if they still exist in the routes table.
@@ -92,8 +180,14 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
     'maun|ghanzi',
     'ghanzi|maun',
   ]);
+  const normalizeSearchCity = (city: string) => {
+    const normalized = city.trim().toLowerCase();
+    return normalized === 'gabs' ? 'gaborone' : normalized;
+  };
   const isHiddenSearchRoute = (route: Route) =>
-    hiddenSearchRoutePairs.has(`${route.origin.trim().toLowerCase()}|${route.destination.trim().toLowerCase()}`);
+    hiddenSearchRoutePairs.has(
+      `${normalizeSearchCity(route.origin)}|${normalizeSearchCity(route.destination)}`
+    );
 
   // Default hardcoded routes (always available). OR Tambo routes intentionally
   // excluded — the route is blocked.
@@ -196,6 +290,8 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
 
   const hasTripOnDate = (date: Date) => availableDepartureDates.has(format(date, "yyyy-MM-dd"));
   const isSoldOutDate = (date: Date) => soldOutDates.has(format(date, "yyyy-MM-dd"));
+  const hasReturnTripOnDate = (date: Date) => availableReturnDates.has(format(date, "yyyy-MM-dd"));
+  const isReturnSoldOutDate = (date: Date) => soldOutReturnDates.has(format(date, "yyyy-MM-dd"));
 
   const isDepartureDateDisabled = (date: Date) => {
     if (isDateBeforeToday(date)) return true;
@@ -205,6 +301,18 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
     // nothing was found.
     const hasAnyDates = availableDepartureDates.size > 0 || soldOutDates.size > 0;
     if (routeDatesLoaded && hasAnyDates) return !hasTripOnDate(date) && !isSoldOutDate(date);
+    return false;
+  };
+
+  const isReturnDateDisabled = (date: Date) => {
+    const minDate = departureDate || getToday();
+    const checkDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const minDateCheck = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
+    if (checkDate < minDateCheck) return true;
+    const hasAnyDates = availableReturnDates.size > 0 || soldOutReturnDates.size > 0;
+    if (returnRouteDatesLoaded && hasAnyDates) {
+      return !hasReturnTripOnDate(date) && !isReturnSoldOutDate(date);
+    }
     return false;
   };
 
@@ -290,7 +398,7 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
           <Label className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1.5 block">
             Departure
           </Label>
-          <Popover>
+          <Popover open={departureCalendarOpen} onOpenChange={setDepartureCalendarOpen}>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
@@ -313,21 +421,36 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
               <Calendar
                 mode="single"
                 selected={departureDate}
-                onSelect={setDepartureDate}
+                onSelect={(date) => {
+                  if (!date) return;
+                  setDepartureDate(date);
+                  setDepartureCalendarOpen(false);
+                }}
                 initialFocus
                 disabled={isDepartureDateDisabled}
                 modifiers={{ hasTrip: hasTripOnDate, soldOut: isSoldOutDate }}
                 modifiersClassNames={{
                   hasTrip:
-                    "relative after:content-[''] after:absolute after:bottom-1 after:left-1/2 after:-translate-x-1/2 after:h-1.5 after:w-1.5 after:rounded-full after:bg-yellow-400",
+                    "relative after:content-[''] after:absolute after:bottom-1 after:left-1/2 after:-translate-x-1/2 after:h-1.5 after:w-1.5 after:rounded-full after:bg-teal-600",
                   soldOut:
                     "relative after:content-[''] after:absolute after:bottom-1 after:left-1/2 after:-translate-x-1/2 after:h-1.5 after:w-1.5 after:rounded-full after:bg-red-400",
                 }}
               />
+              {routeDatesLoading && (
+                <div className="flex items-center gap-2 px-3 pb-2 text-xs text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Checking trip availability…
+                </div>
+              )}
+              {routeDatesLoaded && availableDepartureDates.size === 0 && soldOutDates.size === 0 && (
+                <div className="px-3 pb-2 text-xs text-slate-500">
+                  No upcoming trips are listed for this route.
+                </div>
+              )}
               {routeDatesLoaded && (availableDepartureDates.size > 0 || soldOutDates.size > 0) && (
                 <div className="px-3 pb-2 text-xs text-gray-500 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="flex items-center gap-1.5">
-                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-yellow-400" />
+                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-teal-600" />
                     Days with available trips
                   </span>
                   {soldOutDates.size > 0 && (
@@ -362,7 +485,7 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
               </Label>
             </div>
           </div>
-          <Popover>
+          <Popover open={returnCalendarOpen} onOpenChange={setReturnCalendarOpen}>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
@@ -387,15 +510,46 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
               <Calendar
                 mode="single"
                 selected={returnDate}
-                onSelect={setReturnDate}
+                onSelect={(date) => {
+                  if (!date) return;
+                  setReturnDate(date);
+                  setReturnCalendarOpen(false);
+                }}
                 initialFocus
-                disabled={(date) => {
-                  const minDate = departureDate || getToday();
-                  const checkDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-                  const minDateCheck = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
-                  return checkDate < minDateCheck;
+                disabled={isReturnDateDisabled}
+                modifiers={{ hasTrip: hasReturnTripOnDate, soldOut: isReturnSoldOutDate }}
+                modifiersClassNames={{
+                  hasTrip:
+                    "relative after:content-[''] after:absolute after:bottom-1 after:left-1/2 after:-translate-x-1/2 after:h-1.5 after:w-1.5 after:rounded-full after:bg-teal-600",
+                  soldOut:
+                    "relative after:content-[''] after:absolute after:bottom-1 after:left-1/2 after:-translate-x-1/2 after:h-1.5 after:w-1.5 after:rounded-full after:bg-red-500",
                 }}
               />
+              {returnRouteDatesLoading && (
+                <div className="flex items-center gap-2 px-3 pb-2 text-xs text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Checking return trip availability…
+                </div>
+              )}
+              {returnRouteDatesLoaded && availableReturnDates.size === 0 && soldOutReturnDates.size === 0 && (
+                <div className="px-3 pb-2 text-xs text-slate-500">
+                  No upcoming return trips are listed for this route.
+                </div>
+              )}
+              {returnRouteDatesLoaded && (availableReturnDates.size > 0 || soldOutReturnDates.size > 0) && (
+                <div className="px-3 pb-2 text-xs text-gray-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-teal-600" />
+                    Days with available trips
+                  </span>
+                  {soldOutReturnDates.size > 0 && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-red-500" />
+                      Sold out
+                    </span>
+                  )}
+                </div>
+              )}
             </PopoverContent>
           </Popover>
         </div>

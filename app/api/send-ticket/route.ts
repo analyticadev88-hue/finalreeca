@@ -5,6 +5,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaClient } from "@prisma/client";
 import TicketPdf from "@/email-templates/TicketPdf";
 import { resolveDisplayServiceType } from "@/lib/busRoutes";
+import { formatBookingTimestamp } from "@/lib/formatBookingTimestamp";
 import React from "react";
 
 const prisma = new PrismaClient();
@@ -173,6 +174,7 @@ export async function POST(req: NextRequest) {
 Dear ${booking.userName},
 Thank you for booking with REECA TRAVEL!
 Booking Reference: ${booking.orderId}
+Booked at: ${formatBookingTimestamp(booking.createdAt)}
 Trip: ${departureTrip.route}
 Date: ${formatDate(departureTrip.date, "EEEE, MMMM dd, yyyy")}
 Time: ${departureTrip.time}

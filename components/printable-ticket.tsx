@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { formatBookingTimestamp } from '@/lib/formatBookingTimestamp';
 
 interface Passenger {
   name: string;
@@ -27,6 +28,7 @@ interface TripData {
 
 interface BookingData {
   bookingRef: string;
+  createdAt?: Date | string | null;
   userName: string;
   userEmail: string;
   userPhone: string | null;
@@ -282,6 +284,9 @@ export const PrintableTicket: React.FC<PrintableTicketProps> = ({ bookingData })
         <div className="text-right">
           <h2 className="text-2xl md:text-3xl font-bold text-gray-800 mb-1 md:mb-2 uppercase">BUS TICKET</h2>
           <p className="text-base md:text-lg font-semibold text-teal-600">#{bookingData.bookingRef}</p>
+          <p className="mt-1 text-xs text-gray-500">
+            Booked at: {formatBookingTimestamp(bookingData.createdAt)}
+          </p>
           <p className="text-xs md:text-sm font-medium text-gray-700 mt-1 uppercase">
             {bookingData.returnTrip ? "ROUNDTRIP" : "DEPARTURE TRIP"}
           </p>

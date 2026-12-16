@@ -5,6 +5,7 @@ import { resolveDisplayServiceType } from "@/lib/busRoutes";
 import { format, addDays, parseISO, isValid } from "date-fns";
 import Image from "next/image";
 import { BoardingPoint, SearchData } from "@/lib/types";
+import { createTripSearchUrl, loadTripSearch } from "@/lib/tripSearchPrefetch";
 import {
   Wifi,
   Luggage,
@@ -184,12 +185,7 @@ export default function BusSchedules({
 
   const fetchTrips = useCallback(async (forceRefresh = false) => {
     const departureDateStr = dateUtils.toISODateString(days[selectedDay]?.date);
-    const params = new URLSearchParams({
-      from: searchData.from,
-      to: searchData.to,
-      departureDate: departureDateStr
-    });
-    const url = `/api/trips?${params.toString()}`;
+    const url = createTripSearchUrl(searchData.from, searchData.to, departureDateStr);
     
     // Check cache first (unless forcing refresh)
     const cached = tripsCache.get(url);
@@ -226,23 +222,11 @@ export default function BusSchedules({
     
     setLoading(true);
     try {
-      const res = await fetch(url);
-      if (!res.ok) {
-        const errorText = await res.text();
-        let errorData;
-        try {
-          errorData = JSON.parse(errorText);
-        } catch {
-          errorData = { message: errorText };
-        }
-        throw new Error(errorData.message || `HTTP ${res.status}: ${res.statusText}`);
-      }
-      
-      const data: Trip[] = await res.json();
+      const { data, etag, fetchedAt } = await loadTripSearch<Trip>(url, { forceRefresh });
       // Add timestamps for cache validation
       const dataWithTimestamps = data.map(trip => ({
         ...trip,
-        lastUpdated: Date.now()
+        lastUpdated: fetchedAt
       }));
 
       // Process trips: hide regular trips chartered for companies, surface Custom Quantum Service trips,
@@ -260,7 +244,7 @@ export default function BusSchedules({
       });
 
       // ✅ FIXED: Sort trips by departure time - morning first, then afternoon
-      const sortedTrips = processed.sort((a, b) => {
+      let sortedTrips: Trip[] = processed.sort((a, b) => {
         // Extract hours from departure time (format: "HH:MM")
         const getHour = (timeStr: string) => {
           const [hours] = timeStr.split(':').map(Number);
@@ -282,6 +266,15 @@ export default function BusSchedules({
         return hourA - hourB;
       });
 
+      const staleSeatTrips = sortedTrips.filter(isSeatDataStale);
+      if (staleSeatTrips.length > 0) {
+        setRefreshing(true);
+        const refreshedTrips = await refreshSeatCounts(staleSeatTrips);
+        const refreshedById = new Map(refreshedTrips.map((trip) => [trip.id, trip]));
+        sortedTrips = sortedTrips.map((trip) => refreshedById.get(trip.id) || trip);
+        setRefreshing(false);
+      }
+
       // Store seat counts for future comparison
       const seatCounts = new Map<string, number>();
       sortedTrips.forEach(trip => {
@@ -292,7 +285,7 @@ export default function BusSchedules({
         data: sortedTrips, 
         timestamp: Date.now(),
         seatCounts,
-        etag: res.headers.get('etag') || undefined
+        etag: etag || undefined
       });
 
       setTrips(sortedTrips);

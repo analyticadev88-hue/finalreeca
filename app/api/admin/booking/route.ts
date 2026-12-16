@@ -101,6 +101,7 @@ export async function GET(req: NextRequest) {
       return {
         id: booking.id,
         bookingRef: booking.orderId,
+        createdAt: booking.createdAt,
         passengerName: passengerDisplayName,
         purchaserName: booking.userName,
         email: booking.userEmail,

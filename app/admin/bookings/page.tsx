@@ -14,6 +14,7 @@ import * as XLSX from "xlsx";
 import { AmendBookingModal } from "@/components/admin/AmendBookingModal";
 import { RescheduleSeatPicker } from "@/components/admin/RescheduleSeatPicker";
 import { ADDON_CATALOG, normalizeAddons, hasMealAddon, type BookingAddonItem } from "@/lib/addons";
+import { formatBookingTimestamp } from "@/lib/formatBookingTimestamp";
 
 // Define color scheme
 const colors = {
@@ -54,6 +55,7 @@ interface TripData {
 interface Booking {
   id: string;
   bookingRef: string;
+  createdAt?: Date | string | null;
   passengerName: string;
   purchaserName: string;
   email: string;
@@ -343,6 +345,7 @@ export default function BookingsManagement() {
       // Fallback to basic data if API fails
       setSelectedBookingData({
         bookingRef: booking.bookingRef,
+        createdAt: booking.createdAt,
         userName: booking.purchaserName,
         userEmail: booking.email,
         userPhone: booking.phone,
@@ -548,6 +551,7 @@ export default function BookingsManagement() {
     // Prepare data for export
     const exportData = filteredBookings.map((booking) => ({
       'Booking Ref': booking.bookingRef,
+      'Booked At': formatBookingTimestamp(booking.createdAt),
       'Passenger Name': booking.passengerName,
       'Purchaser Name': booking.purchaserName,
       'Email': booking.email,
@@ -1149,6 +1153,9 @@ export default function BookingsManagement() {
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">
                           <div className="text-xs sm:text-sm font-medium" style={{ color: colors.primary }}>{booking.bookingRef}</div>
+                          <div className="mt-0.5 text-[10px] text-gray-500 sm:text-xs">
+                            Booked: {formatBookingTimestamp(booking.createdAt)}
+                          </div>
                         </td>
                         <td className="px-3 py-2 hidden sm:table-cell">
                           <div className="text-xs sm:text-sm font-medium" style={{ color: colors.dark }}>{booking.passengerName}</div>
@@ -1532,6 +1539,10 @@ export default function BookingsManagement() {
                   <div className="flex items-center gap-2">
                     <span style={{ color: colors.accent }}>Booking Status:</span>
                     <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.bookingStatus}</span>
+                  </div>
+                  <div>
+                    <span style={{ color: colors.accent }}>Booked at:</span>
+                    <span className="font-semibold" style={{ color: colors.dark }}>{formatBookingTimestamp(selectedBooking.createdAt)}</span>
                   </div>
                 </div>
               </section>

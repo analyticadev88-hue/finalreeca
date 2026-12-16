@@ -1,5 +1,6 @@
 import React from 'react';
 import { Document, Page, View, Text, StyleSheet, Image, Font } from '@react-pdf/renderer';
+import { formatBookingTimestamp } from '@/lib/formatBookingTimestamp';
 
 // Register fonts
 Font.register({
@@ -49,6 +50,11 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#059669',
     marginBottom: 2,
+  },
+  bookedAt: {
+    fontSize: 8,
+    color: '#6b7280',
+    marginBottom: 3,
   },
   tripType: {
     fontSize: 12,
@@ -393,6 +399,9 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
         <View style={styles.ticketInfo}>
           <Text style={styles.ticketTitle}>BUS TICKET</Text>
           <Text style={styles.ticketRef}>#{booking.orderId}</Text>
+          <Text style={styles.bookedAt}>
+            Booked at: {formatBookingTimestamp(booking.createdAt)}
+          </Text>
           <Text style={[styles.tripType, { textTransform: 'uppercase' }]}>{returnTrip ? 'ROUNDTRIP' : 'DEPARTURE TRIP'}</Text>
         </View>
       </View>

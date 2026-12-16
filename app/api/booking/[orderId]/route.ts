@@ -153,6 +153,7 @@ export async function GET(request: Request, context: { params: Promise<{ orderId
     // Build response
     const responseData = {
       bookingRef: booking.orderId,
+      createdAt: booking.createdAt,
       userName: booking.userName,
       userEmail: booking.userEmail,
       userPhone: booking.userPhone,
