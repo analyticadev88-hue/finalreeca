@@ -360,12 +360,9 @@ export default function PaymentGateway({
     }
   };
 
-  // While a payment is in progress, block every page interaction. Any click
-  // outside the Cybersource UI asks the user whether they want to cancel, so
-  // the payment can never be dismissed by an accidental click. Clicks inside
-  // the Cybersource sidebar iframe never reach this page, and the in-page
-  // payment buttons are explicitly allowed.
-  const paymentLocked = (isProcessing || showCheckout) && !error;
+  // Lock the page while preparing checkout and while verifying a submitted
+  // payment, but leave Cybersource's hosted form fully interactive.
+  const paymentLocked = ((isProcessing && !showCheckout) || paymentProcessing) && !error;
   useEffect(() => {
     if (!paymentLocked) return;
 
