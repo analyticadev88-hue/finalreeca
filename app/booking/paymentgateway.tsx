@@ -73,7 +73,16 @@ export default function PaymentGateway({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [stage, setStage] = useState('Contacting payment provider…');
   const [paymentFormReady, setPaymentFormReady] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(true);
   const isProcessingRef = useRef(false);
+
+  useEffect(() => {
+    const mobileViewport = window.matchMedia('(max-width: 767px), (pointer: coarse)');
+    const updateViewport = () => setIsMobileViewport(mobileViewport.matches);
+    updateViewport();
+    mobileViewport.addEventListener('change', updateViewport);
+    return () => mobileViewport.removeEventListener('change', updateViewport);
+  }, []);
 
   // Warm up connections to Cybersource hosts so the checkout library and API
   // calls skip DNS/TLS setup when they fire.
@@ -362,7 +371,10 @@ export default function PaymentGateway({
 
   // Lock the page while preparing checkout and while verifying a submitted
   // payment, but leave Cybersource's hosted form fully interactive.
-  const paymentLocked = ((isProcessing && !showCheckout) || paymentProcessing) && !error;
+  const paymentLocked =
+    !isMobileViewport &&
+    ((isProcessing && !showCheckout) || paymentProcessing) &&
+    !error;
   useEffect(() => {
     if (!paymentLocked) return;
 
