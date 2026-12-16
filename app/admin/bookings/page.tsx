@@ -82,6 +82,9 @@ interface Booking {
 
 export default function BookingsManagement() {
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [selectedBookingIds, setSelectedBookingIds] = useState<string[]>([]);
+  const [bulkAction, setBulkAction] = useState("none");
+  const [bulkNullifyLoading, setBulkNullifyLoading] = useState(false);
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [selectedBookingData, setSelectedBookingData] = useState<any>(null);
   const [showBookingDetails, setShowBookingDetails] = useState(false);
@@ -311,6 +314,12 @@ export default function BookingsManagement() {
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentItems = filteredBookings.slice(indexOfFirstItem, indexOfLastItem);
   const totalPages = Math.ceil(filteredBookings.length / itemsPerPage);
+  const nullifiableBookings = currentItems.filter(booking =>
+    booking.paymentStatus?.toLowerCase() === "pending" ||
+    booking.bookingStatus?.toLowerCase() === "confirmed"
+  );
+  const allCurrentBookingsSelected = nullifiableBookings.length > 0 &&
+    nullifiableBookings.every(booking => selectedBookingIds.includes(booking.id));
 
   const paginate = (pageNumber: number) => setCurrentPage(pageNumber);
   const nextPage = () => currentPage < totalPages && setCurrentPage(currentPage + 1);
@@ -448,12 +457,89 @@ export default function BookingsManagement() {
       if (!response.ok) throw new Error("Failed to nullify booking");
       // Refetch bookings to ensure UI is in sync
       await fetchBookings();
+      setSelectedBookingIds(prev => prev.filter(id => id !== booking.id));
       setShowBookingDetails(false);
       alert("Booking nullified and seats freed.");
     } catch (error) {
       alert("Failed to nullify booking.");
     } finally {
       setNullifyLoading(false);
+    }
+  };
+
+  const handleBulkAction = async () => {
+    if (bulkAction !== "nullify") return;
+
+    const selectedBookings = bookings.filter(booking =>
+      selectedBookingIds.includes(booking.id) &&
+      (booking.paymentStatus?.toLowerCase() === "pending" ||
+        booking.bookingStatus?.toLowerCase() === "confirmed")
+    );
+    if (selectedBookings.length === 0) return;
+
+    const confirmed = window.confirm(
+      `Nullify ${selectedBookings.length} selected booking${selectedBookings.length === 1 ? "" : "s"}? This will delete the bookings and free their seats.`
+    );
+    if (!confirmed) return;
+
+    setBulkNullifyLoading(true);
+    const succeededIds: string[] = [];
+    const failedRefs: string[] = [];
+
+    for (const booking of selectedBookings) {
+      try {
+        const response = await fetch("/api/admin/booking/nullify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bookingId: booking.id }),
+          credentials: "include",
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new Error(result?.error || `Request failed (${response.status})`);
+        }
+        succeededIds.push(booking.id);
+      } catch (error) {
+        console.error(`Failed to nullify booking ${booking.bookingRef}:`, error);
+        failedRefs.push(booking.bookingRef);
+      }
+    }
+
+    if (succeededIds.length > 0) {
+      setBookings(prev => prev.filter(booking => !succeededIds.includes(booking.id)));
+      setSelectedBookingIds(prev => prev.filter(id => !succeededIds.includes(id)));
+      await fetchBookings();
+    }
+
+    setBulkAction("none");
+    setBulkNullifyLoading(false);
+
+    if (failedRefs.length > 0) {
+      alert(
+        `Nullified ${succeededIds.length} booking${succeededIds.length === 1 ? "" : "s"}. Failed to nullify: ${failedRefs.join(", ")}.`
+      );
+    } else {
+      alert(`Nullified ${succeededIds.length} booking${succeededIds.length === 1 ? "" : "s"} and freed their seats.`);
+    }
+  };
+
+  const toggleBookingSelection = (bookingId: string) => {
+    setSelectedBookingIds(prev =>
+      prev.includes(bookingId)
+        ? prev.filter(id => id !== bookingId)
+        : [...prev, bookingId]
+    );
+  };
+
+  const toggleCurrentPageSelection = () => {
+    if (allCurrentBookingsSelected) {
+      const currentIds = new Set(nullifiableBookings.map(booking => booking.id));
+      setSelectedBookingIds(prev => prev.filter(id => !currentIds.has(id)));
+    } else {
+      setSelectedBookingIds(prev => Array.from(new Set([
+        ...prev,
+        ...nullifiableBookings.map(booking => booking.id),
+      ])));
     }
   };
 
@@ -931,6 +1017,42 @@ export default function BookingsManagement() {
                 </div>
               )}
             </div>
+            {selectedBookingIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-teal-200 bg-teal-50 p-2">
+                <span className="text-xs font-medium text-teal-900">
+                  {selectedBookingIds.length} selected
+                </span>
+                <Select value={bulkAction} onValueChange={setBulkAction}>
+                  <SelectTrigger className="h-8 w-48 bg-white text-xs">
+                    <SelectValue placeholder="Choose an action" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Choose an action</SelectItem>
+                    <SelectItem value="nullify">Nullify selected bookings</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="sm"
+                  onClick={handleBulkAction}
+                  disabled={bulkAction === "none" || bulkNullifyLoading}
+                  className="h-8 bg-red-600 text-xs text-white hover:bg-red-700"
+                >
+                  {bulkNullifyLoading ? "Nullifying..." : "Apply"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSelectedBookingIds([]);
+                    setBulkAction("none");
+                  }}
+                  disabled={bulkNullifyLoading}
+                  className="h-8 text-xs"
+                >
+                  Clear selection
+                </Button>
+              </div>
+            )}
             
             {/* Color Legend (Key) */}
             <div className="flex flex-wrap gap-3 mt-2 pt-2 border-t border-gray-100">
@@ -964,6 +1086,16 @@ export default function BookingsManagement() {
                 <table className="min-w-full divide-y divide-gray-200">
                   <thead className="bg-gray-50">
                     <tr>
+                      <th scope="col" className="w-10 px-3 py-2 sm:px-4 sm:py-3">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all eligible bookings on this page"
+                          checked={allCurrentBookingsSelected}
+                          disabled={nullifiableBookings.length === 0 || bulkNullifyLoading}
+                          onChange={toggleCurrentPageSelection}
+                          className="h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+                        />
+                      </th>
                       <th scope="col" className="px-3 py-2 sm:px-4 sm:py-3 text-left text-xs font-medium uppercase tracking-wider" style={{ color: colors.dark }}>
                         Booking
                       </th>
@@ -1001,6 +1133,20 @@ export default function BookingsManagement() {
 
                       return (
                         <tr key={booking.id} className={rowClass}>
+                        <td className="px-3 py-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select booking ${booking.bookingRef}`}
+                            checked={selectedBookingIds.includes(booking.id)}
+                            disabled={
+                              bulkNullifyLoading ||
+                              !(booking.paymentStatus?.toLowerCase() === "pending" ||
+                                booking.bookingStatus?.toLowerCase() === "confirmed")
+                            }
+                            onChange={() => toggleBookingSelection(booking.id)}
+                            className="h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+                          />
+                        </td>
                         <td className="px-3 py-2 whitespace-nowrap">
                           <div className="text-xs sm:text-sm font-medium" style={{ color: colors.primary }}>{booking.bookingRef}</div>
                         </td>

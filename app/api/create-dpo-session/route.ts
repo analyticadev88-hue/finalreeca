@@ -7,6 +7,7 @@ import * as reservationService from '@/lib/reservationService';
 import { resolveSeatSourceTripId } from '@/lib/tripParent';
 import { cookies } from 'next/headers';
 import jwt from 'jsonwebtoken';
+import { verifyAdminAuth } from '@/lib/adminAuth';
 
 const AGENT_JWT_SECRET = process.env.JWT_SECRET || "topo123";
 const CONSULTANT_JWT_SECRET = process.env.JWT_SECRET || "changeme-in-production";
@@ -88,6 +89,18 @@ export async function POST(request: NextRequest) {
       'reservation paid',
     ]);
     if (body.skipDPO && manualPaidModes.has(normalizedPaymentMode)) {
+      // Marking a booking paid without a gateway is privileged: it must come
+      // from a logged-in agent, consultant or admin — never from the public
+      // booking flow, or anyone could mint themselves a free paid ticket.
+      if (!agentId && !consultantId) {
+        const adminAuth = await verifyAdminAuth();
+        if (!adminAuth.authorized) {
+          return NextResponse.json(
+            { error: 'Unauthorized. Agent, consultant or admin login required for manual payment modes.' },
+            { status: 403 }
+          );
+        }
+      }
       const booking = await createBookingWithRetry(bookingData);
       if (!booking) {
         return NextResponse.json({ error: 'Booking creation failed. Please try again.' }, { status: 500 });
