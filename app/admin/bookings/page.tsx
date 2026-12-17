@@ -120,6 +120,7 @@ export default function BookingsManagement() {
   const [markPaidLoading, setMarkPaidLoading] = useState(false);
   const [nullifyLoading, setNullifyLoading] = useState(false);
   const [sendTicketLoading, setSendTicketLoading] = useState(false);
+  const [downloadTicketLoading, setDownloadTicketLoading] = useState(false);
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [modalMessage, setModalMessage] = useState<string | null>(null);
   const [modalType, setModalType] = useState<'success' | 'error' | null>(null);
@@ -595,6 +596,38 @@ export default function BookingsManagement() {
       setModalMessage('Failed to send ticket.');
     } finally {
       setSendTicketLoading(false);
+    }
+  };
+
+  const handleDownloadTicket = async () => {
+    if (!selectedBookingData?.bookingRef) return;
+    setDownloadTicketLoading(true);
+    try {
+      const response = await fetch('/api/send-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: selectedBookingData.bookingRef, mode: 'download' }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error || 'Failed to download ticket');
+      }
+
+      const pdf = await response.blob();
+      const url = URL.createObjectURL(pdf);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ReecaTicket-${selectedBookingData.bookingRef}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error('Error downloading ticket:', error);
+      setModalType('error');
+      setModalMessage(error instanceof Error ? error.message : 'Failed to download ticket.');
+    } finally {
+      setDownloadTicketLoading(false);
     }
   };
 
@@ -1536,6 +1569,24 @@ export default function BookingsManagement() {
                     )}
                   </div>
                   <div><span style={{ color: colors.accent }}>Amount:</span> <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.totalAmount?.toFixed ? selectedBooking.totalAmount.toFixed(2) : selectedBooking.totalAmount} BWP</span></div>
+                  <div>
+                    <span style={{ color: colors.accent }}>Amount Paid:</span>{" "}
+                    <span className="font-semibold text-green-700">
+                      {selectedBooking.paymentStatus?.trim().toLowerCase() === "paid"
+                        ? `${Number(selectedBooking.totalAmount || 0).toFixed(2)} BWP`
+                        : "0.00 BWP"}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ color: colors.accent }}>
+                      {selectedBooking.paymentStatus?.trim().toLowerCase() === "paid" ? "Balance:" : "Balance to Pay:"}
+                    </span>{" "}
+                    <span className={cn("font-semibold", selectedBooking.paymentStatus?.trim().toLowerCase() === "paid" ? "text-teal-700" : "text-amber-700")}>
+                      {selectedBooking.paymentStatus?.trim().toLowerCase() === "paid"
+                        ? "0.00 BWP"
+                        : `${Number(selectedBooking.totalAmount || 0).toFixed(2)} BWP`}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-2">
                     <span style={{ color: colors.accent }}>Booking Status:</span>
                     <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.bookingStatus}</span>
@@ -2128,12 +2179,15 @@ export default function BookingsManagement() {
               <PrintableTicket bookingData={selectedBookingData} />
               <div className="flex justify-end gap-2">
                 <Button
-                  variant="outline"
-                  onClick={() => window.print()}
+                  onClick={handleDownloadTicket}
                   className="text-xs sm:text-sm h-9"
-                  style={{ borderColor: colors.primary, color: colors.primary }}
+                  style={{ backgroundColor: colors.primary, color: colors.light }}
+                  disabled={downloadTicketLoading}
                 >
-                  Print Ticket
+                  {downloadTicketLoading
+                    ? <span className="h-3 w-3 sm:h-4 sm:w-4 mr-1 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    : <Download className="h-3 w-3 sm:h-4 sm:w-4 mr-1" />}
+                  Download Ticket (PDF)
                 </Button>
                 <Button
                   onClick={() => {

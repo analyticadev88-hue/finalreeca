@@ -229,6 +229,12 @@ export const PrintableTicket: React.FC<PrintableTicketProps> = ({ bookingData })
 
   const qrString = JSON.stringify(qrData);
   const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(qrString)}`;
+  const totalAmount = Number(bookingData.totalAmount) || 0;
+  const isPaid = bookingData.paymentStatus?.trim().toLowerCase() === "paid";
+  const amountPaid = isPaid ? totalAmount : 0;
+  const balanceDue = isPaid ? 0 : totalAmount;
+  const currency = (amount: number) =>
+    `BWP ${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
     <div
@@ -307,24 +313,18 @@ export const PrintableTicket: React.FC<PrintableTicketProps> = ({ bookingData })
         <div className="bg-gray-100 p-3 mb-4">
           <h3 className="font-bold text-gray-800 uppercase">Payment Information</h3>
         </div>
-        <div className="grid grid-cols-2 gap-4 text-sm mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm mb-6">
           <div>
             <div className="mb-2">
               <span className="text-gray-600">Payment Method:</span>
               <span className="font-bold text-gray-800 ml-2 uppercase">{bookingData.paymentMethod}</span>
             </div>
-            <div className="mb-2">
-              <span className="text-gray-600">Total Paid:</span>
-              <span className="font-bold text-teal-700 ml-2 uppercase">
-                BWP {bookingData.totalAmount?.toLocaleString() || '0.00'}
-              </span>
-            </div>
             <div>
               <span className="text-gray-600">Payment Status:</span>
               <span
-                className={`font-bold ml-2 ${bookingData.paymentStatus === "paid"
+                className={`font-bold ml-2 ${isPaid
                     ? "text-green-600"
-                    : "text-red-600"
+                    : "text-amber-600"
                   } uppercase`}
               >
                 {bookingData.paymentStatus}
@@ -339,23 +339,41 @@ export const PrintableTicket: React.FC<PrintableTicketProps> = ({ bookingData })
               </span>
             </div>
             {bookingData.agent && (
-              <div className="mb-2">
-                <span className="text-gray-600">Booked by:</span>
-                <span className="font-bold text-teal-700 ml-2 uppercase">
-                  Agent: {bookingData.agent.name}
-                  {bookingData.agent.organization && ` (${bookingData.agent.organization})`}
-                </span>
+              <div className="mb-3 min-w-0">
+                <div className="text-xs uppercase tracking-wide text-gray-500">Booked by - Agent</div>
+                <div className="break-all font-bold text-teal-700">{bookingData.agent.name}</div>
+                {bookingData.agent.organization && (
+                  <div className="break-all text-xs text-gray-600">{bookingData.agent.organization}</div>
+                )}
               </div>
             )}
             {bookingData.consultant && (
-              <div className="mb-2">
-                <span className="text-gray-600">Booked by:</span>
-                <span className="font-bold text-teal-700 ml-2 uppercase">
-                  Consultant: {bookingData.consultant.name}
-                  {bookingData.consultant.organization && ` (${bookingData.consultant.organization})`}
-                </span>
+              <div className="mb-3 min-w-0">
+                <div className="text-xs uppercase tracking-wide text-gray-500">Booked by - Consultant</div>
+                <div className="break-all font-bold text-teal-700">{bookingData.consultant.name}</div>
+                {bookingData.consultant.organization && (
+                  <div className="break-all text-xs text-gray-600">{bookingData.consultant.organization}</div>
+                )}
               </div>
             )}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+          <div className="rounded-lg bg-slate-800 p-3 text-white">
+            <div className="text-xs uppercase text-slate-200">Ticket Amount</div>
+            <div className="mt-1 text-lg font-bold">{currency(totalAmount)}</div>
+          </div>
+          <div className="rounded-lg bg-green-700 p-3 text-white">
+            <div className="text-xs uppercase text-green-100">Amount Paid</div>
+            <div className="mt-1 text-lg font-bold">{currency(amountPaid)}</div>
+          </div>
+          <div className={`rounded-lg p-3 text-white ${balanceDue > 0 ? "bg-amber-600" : "bg-teal-700"}`}>
+            <div className={`text-xs uppercase ${balanceDue > 0 ? "text-amber-100" : "text-teal-100"}`}>
+              {balanceDue > 0 ? "Balance to Pay" : "Balance"}
+            </div>
+            <div className="mt-1 text-lg font-bold">
+              {currency(balanceDue)}
+            </div>
           </div>
         </div>
 
@@ -392,50 +410,36 @@ export const PrintableTicket: React.FC<PrintableTicketProps> = ({ bookingData })
           <h3 className="font-bold text-gray-800 uppercase">Cardholder & Emergency Contact</h3>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-          <div className="space-y-2">
-            <div>
-              <span className="text-gray-600">Name:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.contactDetails?.name || bookingData.userName}
-              </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">Name</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.contactDetails?.name || bookingData.userName}</div>
             </div>
-            <div>
-              <span className="text-gray-600">Email:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.contactDetails?.email || bookingData.userEmail}
-              </span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">Email</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.contactDetails?.email || bookingData.userEmail}</div>
             </div>
-            <div>
-              <span className="text-gray-600">Mobile:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.contactDetails?.mobile || bookingData.userPhone || "N/A"}
-              </span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">Mobile</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.contactDetails?.mobile || bookingData.userPhone || "N/A"}</div>
             </div>
-            <div>
-              <span className="text-gray-600">ID Type:</span>
-              <span className="font-bold text-gray-800 ml-2 uppercase">
-                {bookingData.contactDetails?.idType || "PASSPORT"}
-              </span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">ID Type</div>
+              <div className="break-all font-bold text-gray-800 uppercase">{bookingData.contactDetails?.idType || "PASSPORT"}</div>
             </div>
-            <div>
-              <span className="text-gray-600">ID Number:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.contactDetails?.idNumber || "-"}
-              </span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">ID Number</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.contactDetails?.idNumber || "-"}</div>
             </div>
           </div>
-          <div className="space-y-2">
-            <div>
-              <span className="text-gray-600">Emergency Name:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.emergencyContact?.name || "-"}
-              </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 content-start">
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">Emergency Name</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.emergencyContact?.name || "-"}</div>
             </div>
-            <div>
-              <span className="text-gray-600">Emergency Phone:</span>
-              <span className="font-bold text-gray-800 ml-2">
-                {bookingData.emergencyContact?.phone || "-"}
-              </span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-500">Emergency Phone</div>
+              <div className="break-all font-bold text-gray-800">{bookingData.emergencyContact?.phone || "-"}</div>
             </div>
           </div>
         </div>

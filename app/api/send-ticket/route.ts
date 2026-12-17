@@ -30,11 +30,12 @@ function formatDate(dateInput: Date | string | undefined, formatStr: string) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { orderId, email } = await req.json();
-    if (!orderId || !email) {
+    const { orderId, email, mode } = await req.json();
+    const downloadOnly = mode === "download";
+    if (!orderId || (!downloadOnly && !email)) {
       return NextResponse.json({ error: "Missing orderId or email" }, { status: 400 });
     }
-    if (!process.env.RESEND_API_KEY) {
+    if (!downloadOnly && !process.env.RESEND_API_KEY) {
       return NextResponse.json({ error: "Resend API key not set" }, { status: 500 });
     }
 
@@ -169,7 +170,21 @@ export async function POST(req: NextRequest) {
       })
     );
 
+    if (downloadOnly) {
+      return new NextResponse(new Uint8Array(pdfBuffer), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="ReecaTicket-${booking.orderId}.pdf"`,
+          "Content-Length": String(pdfBuffer.length),
+        },
+      });
+    }
+
     // --- Prepare email text summary ---
+    const ticketAmount = Number(booking.totalPrice) || 0;
+    const paymentIsPaid = String(booking.paymentStatus || "").trim().toLowerCase() === "paid";
+    const amountPaid = paymentIsPaid ? ticketAmount : 0;
+    const balanceDue = paymentIsPaid ? 0 : ticketAmount;
     const textSummary = `
 Dear ${booking.userName},
 Thank you for booking with REECA TRAVEL!
@@ -179,7 +194,9 @@ Trip: ${departureTrip.route}
 Date: ${formatDate(departureTrip.date, "EEEE, MMMM dd, yyyy")}
 Time: ${departureTrip.time}
 Seats: ${departureTrip.seats.join(", ")}
-Total Paid: BWP ${booking.totalPrice}
+Ticket Amount: BWP ${ticketAmount.toFixed(2)}
+Amount Paid: BWP ${amountPaid.toFixed(2)}
+${balanceDue > 0 ? `Balance to Pay: BWP ${balanceDue.toFixed(2)}` : `Balance: BWP 0.00`}
 Please find your detailed ticket attached as a PDF.
 Safe travels!
 REECA TRAVEL Team

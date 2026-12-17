@@ -158,6 +158,66 @@ const styles = StyleSheet.create({
     color: '#1f2937',
     fontWeight: 'bold',
   },
+  bookedByBlock: {
+    marginBottom: 6,
+  },
+  bookedByLabel: {
+    color: '#6b7280',
+    fontSize: 7,
+    marginBottom: 2,
+    textTransform: 'uppercase',
+  },
+  bookedByName: {
+    color: '#0d9488',
+    fontSize: 8,
+    fontWeight: 'bold',
+    textTransform: 'uppercase',
+    wordBreak: 'break-all',
+  },
+  bookedByOrganization: {
+    color: '#6b7280',
+    fontSize: 7,
+    wordBreak: 'break-all',
+  },
+  contactColumn: {
+    flex: 1,
+    marginRight: 12,
+  },
+  contactField: {
+    marginBottom: 7,
+  },
+  contactLabel: {
+    color: '#6b7280',
+    fontSize: 7,
+    marginBottom: 2,
+  },
+  contactValue: {
+    color: '#1f2937',
+    fontSize: 8,
+    fontWeight: 'bold',
+    wordBreak: 'break-all',
+  },
+  paymentCards: {
+    flexDirection: 'row',
+    marginBottom: 10,
+  },
+  paymentCard: {
+    flex: 1,
+    padding: 9,
+    borderRadius: 5,
+    marginRight: 6,
+  },
+  paymentCardLabel: {
+    fontSize: 7,
+    color: '#ffffff',
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  paymentCardAmount: {
+    fontSize: 10,
+    color: '#ffffff',
+    fontWeight: 'bold',
+  },
   qrSection: {
     alignItems: 'center',
     marginBottom: 12,
@@ -377,7 +437,14 @@ const renderTripSection = (trip: any, label: string, bookingStatus: string) => {
   );
 };
 
-export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any) => (
+export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any) => {
+  const totalAmount = Number(booking.totalPrice) || 0;
+  const isPaid = String(booking.paymentStatus || "").trim().toLowerCase() === "paid";
+  const amountPaid = isPaid ? totalAmount : 0;
+  const balanceDue = isPaid ? 0 : totalAmount;
+  const currency = (amount: number) => `BWP ${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  return (
   <Document>
     <Page size="A4" style={styles.page}>
       <View style={styles.header}>
@@ -416,6 +483,20 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Payment Information</Text>
         </View>
+        <View style={styles.paymentCards}>
+          <View style={[styles.paymentCard, { backgroundColor: '#1e293b' }]}>
+            <Text style={styles.paymentCardLabel}>Ticket Amount</Text>
+            <Text style={styles.paymentCardAmount}>{currency(totalAmount)}</Text>
+          </View>
+          <View style={[styles.paymentCard, { backgroundColor: '#15803d' }]}>
+            <Text style={styles.paymentCardLabel}>Amount Paid</Text>
+            <Text style={styles.paymentCardAmount}>{currency(amountPaid)}</Text>
+          </View>
+          <View style={[styles.paymentCard, { backgroundColor: balanceDue > 0 ? '#d97706' : '#0f766e', marginRight: 0 }]}>
+            <Text style={styles.paymentCardLabel}>{balanceDue > 0 ? 'Balance to Pay' : 'Balance'}</Text>
+            <Text style={styles.paymentCardAmount}>{currency(balanceDue)}</Text>
+          </View>
+        </View>
         <View style={{ flexDirection: 'row' }}>
           <View style={{ flex: 1 }}>
             <View style={styles.summaryRow}>
@@ -428,12 +509,6 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
                 {booking.paymentStatus}
               </Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Total Paid:</Text>
-              <Text style={[styles.summaryValue, { color: '#059669' }]}>
-                BWP {booking.totalPrice?.toLocaleString() || '0.00'}
-              </Text>
-            </View>
           </View>
           <View style={{ flex: 1 }}>
             <View style={styles.summaryRow}>
@@ -441,21 +516,21 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
               <Text style={[styles.summaryValue, { color: '#059669', textTransform: 'uppercase' }]}>{booking.bookingStatus}</Text>
             </View>
             {booking.agent && (
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Booked by:</Text>
-                <Text style={[styles.summaryValue, { color: '#0d9488', textTransform: 'uppercase' }]}>
-                  Agent: {booking.agent.name}
-                  {booking.agent.organization ? ` (${booking.agent.organization})` : ''}
-                </Text>
+              <View style={styles.bookedByBlock}>
+                <Text style={styles.bookedByLabel}>Booked by - Agent</Text>
+                <Text style={styles.bookedByName}>{booking.agent.name}</Text>
+                {booking.agent.organization && (
+                  <Text style={styles.bookedByOrganization}>{booking.agent.organization}</Text>
+                )}
               </View>
             )}
             {booking.consultant && (
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Booked by:</Text>
-                <Text style={[styles.summaryValue, { color: '#0d9488', textTransform: 'uppercase' }]}>
-                  Consultant: {booking.consultant.name}
-                  {booking.consultant.organization ? ` (${booking.consultant.organization})` : ''}
-                </Text>
+              <View style={styles.bookedByBlock}>
+                <Text style={styles.bookedByLabel}>Booked by - Consultant</Text>
+                <Text style={styles.bookedByName}>{booking.consultant.name}</Text>
+                {booking.consultant.organization && (
+                  <Text style={styles.bookedByOrganization}>{booking.consultant.organization}</Text>
+                )}
               </View>
             )}
           </View>
@@ -493,32 +568,34 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
           <Text style={styles.sectionTitle}>Cardholder & Emergency Contact</Text>
         </View>
         <View style={{ flexDirection: 'row' }}>
-          <View style={{ flex: 1 }}>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Name:</Text>
-              <Text style={styles.summaryValue}>{booking.userName}</Text>
+          <View style={styles.contactColumn}>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>Name</Text>
+              <Text style={styles.contactValue}>{booking.userName}</Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Email:</Text>
-              <Text style={styles.summaryValue}>{booking.userEmail}</Text>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>Email</Text>
+              <Text style={styles.contactValue}>{booking.userEmail}</Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Mobile:</Text>
-              <Text style={styles.summaryValue}>{booking.userPhone || 'N/A'}</Text>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>Mobile</Text>
+              <Text style={styles.contactValue}>{booking.userPhone || 'N/A'}</Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ID Type:</Text>
-              <Text style={styles.summaryValue}>PASSPORT</Text>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>ID Type / Number</Text>
+              <Text style={styles.contactValue}>
+                PASSPORT{booking.contactIdNumber ? ` / ${booking.contactIdNumber}` : ''}
+              </Text>
             </View>
           </View>
-          <View style={{ flex: 1 }}>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Emergency Name:</Text>
-              <Text style={styles.summaryValue}>-</Text>
+          <View style={styles.contactColumn}>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>Emergency Name</Text>
+              <Text style={styles.contactValue}>{booking.emergencyContactName || '-'}</Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Emergency Phone:</Text>
-              <Text style={styles.summaryValue}>-</Text>
+            <View style={styles.contactField}>
+              <Text style={styles.contactLabel}>Emergency Phone</Text>
+              <Text style={styles.contactValue}>{booking.emergencyContactPhone || '-'}</Text>
             </View>
           </View>
         </View>
@@ -574,6 +651,7 @@ export const TicketPdf = ({ booking, departureTrip, returnTrip, qrBase64 }: any)
       </View>
     </Page>
   </Document>
-);
+  );
+};
 
 export default TicketPdf;
