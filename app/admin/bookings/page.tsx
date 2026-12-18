@@ -238,9 +238,12 @@ export default function BookingsManagement() {
 
       await fetchBookings();
       setModalType(data.paid > 0 ? "success" : "error");
+      const resultDetail = Array.isArray(data.results) && data.results[0]?.reason
+        ? ` ${data.results[0].reason}.`
+        : "";
       setModalMessage(
         `Checked ${data.checked} CyberSource booking${data.checked === 1 ? "" : "s"}: ` +
-        `${data.paid} paid, ${data.pending} pending, ${data.failed} rejected.`
+        `${data.paid} paid, ${data.pending} pending, ${data.failed} rejected.${resultDetail}`
       );
     } catch (error) {
       setModalType("error");
@@ -1595,15 +1598,26 @@ export default function BookingsManagement() {
                     <span style={{ color: colors.accent }}>Payment Status:</span>
                     <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.paymentStatus}</span>
                     {selectedBooking.paymentStatus?.toLowerCase() !== 'paid' && (
-                      <Button
-                        size="sm"
-                        className="ml-2 text-xs h-7 px-3"
-                        style={{ backgroundColor: colors.primary, color: colors.light }}
-                        onClick={() => handleMarkAsPaid(selectedBooking)}
-                        disabled={markPaidLoading}
-                      >
-                        {markPaidLoading ? <span className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin inline-block"></span> : "Mark as Paid"}
-                      </Button>
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="ml-2 text-xs h-7 px-3"
+                          onClick={() => reconcileCyberSourcePayments(selectedBooking.bookingRef)}
+                          disabled={reconcileLoading}
+                        >
+                          {reconcileLoading ? "Checking..." : "Check CyberSource"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="ml-1 text-xs h-7 px-3"
+                          style={{ backgroundColor: colors.primary, color: colors.light }}
+                          onClick={() => handleMarkAsPaid(selectedBooking)}
+                          disabled={markPaidLoading}
+                        >
+                          {markPaidLoading ? <span className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin inline-block"></span> : "Mark as Paid"}
+                        </Button>
+                      </>
                     )}
                   </div>
                   <div><span style={{ color: colors.accent }}>Amount:</span> <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.totalAmount?.toFixed ? selectedBooking.totalAmount.toFixed(2) : selectedBooking.totalAmount} BWP</span></div>

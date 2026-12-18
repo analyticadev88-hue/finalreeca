@@ -22,6 +22,20 @@ declare module 'cybersource-rest-client' {
   export interface TransactionDetails {
     id?: string;
     status?: string;
+    decision?: string;
+    applicationInformation?: {
+      status?: string;
+      reasonCode?: string;
+      applications?: Array<{
+        name?: string;
+        status?: string;
+        reasonCode?: string;
+        rCode?: string;
+        rFlag?: string;
+        rMessage?: string;
+        returnCode?: number;
+      }>;
+    };
     clientReferenceInformation?: { code?: string };
     orderInformation?: {
       amountDetails?: {
@@ -32,8 +46,14 @@ declare module 'cybersource-rest-client' {
   }
 
   export interface TransactionSearchResponse {
+    id?: string;
+    searchId?: string;
     _embedded?: {
-      transactionSummaries?: Array<{ id?: string }>;
+      transactionSummaries?: Array<{
+        id?: string;
+        requestId?: string;
+        transactionId?: string;
+      }>;
     };
   }
 
@@ -81,6 +101,10 @@ declare module 'cybersource-rest-client' {
     constructor(config: CybersourceConfig, apiClient: ApiClient);
     createSearch(
       request: { save: boolean; query: string },
+      callback: Callback<TransactionSearchResponse>
+    ): void;
+    getSearch(
+      searchId: string,
       callback: Callback<TransactionSearchResponse>
     ): void;
   }

@@ -80,34 +80,47 @@ export const verifyWithCybersource = async (
   }
   try {
     const apiClient = new cybersourceRestApi.ApiClient();
-    const searchTransactionId = async (): Promise<string | null> => {
+    const searchTransactionIds = async (): Promise<string[]> => {
       const searchApi = new cybersourceRestApi.SearchTransactionsApi(config, apiClient);
-      const searchRequest = {
+      const searchRequest = (query: string) => ({
         save: false,
-        query: `clientReferenceInformation.code:${orderId}`,
-      };
-      const searchResult = await new Promise<TransactionSearchResponse>((resolve, reject) => {
-        searchApi.createSearch(searchRequest, (error, data) => {
+        offset: 0,
+        limit: 50,
+        query,
+      });
+
+      const createSearch = async (query: string) => new Promise<TransactionSearchResponse>((resolve, reject) => {
+        searchApi.createSearch(searchRequest(query), (error, data) => {
           if (error) reject(error);
           else resolve(data);
         });
       });
-      return searchResult?._embedded?.transactionSummaries?.[0]?.id || null;
-    };
 
-    // The transaction may not be indexed immediately. Search by our booking
-    // reference when the browser supplied no usable ID.
-    let verifiedTransactionId = transactionId;
-    if (!verifiedTransactionId) {
-      verifiedTransactionId = await searchTransactionId();
-      if (!verifiedTransactionId) {
-        return {
-          ok: false,
-          reason: 'Transaction is not available in CyberSource reporting yet',
-          retryable: true,
-        };
+      let searchResult: TransactionSearchResponse;
+      try {
+        searchResult = await createSearch(`clientReferenceInformation.code:"${orderId.replace(/"/g, '\\"')}"`);
+      } catch {
+        searchResult = await createSearch(`clientReferenceInformation.code:${orderId}`);
       }
-    }
+
+      const searchId = searchResult.id || searchResult.searchId;
+      if (!searchId) {
+        return (searchResult._embedded?.transactionSummaries || [])
+          .map((item) => item.id || item.requestId || item.transactionId)
+          .filter((id): id is string => Boolean(id));
+      }
+
+      const results = await new Promise<TransactionSearchResponse>((resolve, reject) => {
+        searchApi.getSearch(searchId, (error, data) => {
+          if (error) reject(error);
+          else resolve(data);
+        });
+      });
+
+      return (results._embedded?.transactionSummaries || [])
+        .map((item) => item.id || item.requestId || item.transactionId)
+        .filter((id): id is string => Boolean(id));
+    };
 
     const transactionApi = new cybersourceRestApi.TransactionDetailsApi(config, apiClient);
     const getTransaction = (id: string) =>
@@ -117,59 +130,92 @@ export const verifyWithCybersource = async (
           else resolve(data);
         });
       });
-    let result: TransactionDetails;
-    try {
-      result = await getTransaction(verifiedTransactionId);
-    } catch (error) {
-      if (getHttpStatus(error) !== 404) throw error;
 
-      // The client result can contain an ID that TSS does not recognize.
-      // Resolve it from our booking reference before deciding the transaction
-      // is still unavailable.
-      const searchedId = await searchTransactionId();
-      if (!searchedId || searchedId === verifiedTransactionId) {
-        return {
-          ok: false,
-          reason: 'Transaction is not available in CyberSource reporting yet',
-          retryable: true,
-        };
-      }
-      verifiedTransactionId = searchedId;
+    const candidateIds = transactionId ? [transactionId] : [];
+    const searchedIds = await searchTransactionIds();
+    for (const searchedId of searchedIds) {
+      if (!candidateIds.includes(searchedId)) candidateIds.push(searchedId);
+    }
+
+    if (candidateIds.length === 0) {
+      return {
+        ok: false,
+        reason: 'Transaction is not available in CyberSource reporting yet',
+        retryable: true,
+      };
+    }
+
+    let foundDetails = false;
+    let notFoundCount = 0;
+    let failureReason = 'Transaction authorization/capture was not successful';
+
+    for (const candidateId of candidateIds) {
+      let result: TransactionDetails;
       try {
-        result = await getTransaction(verifiedTransactionId);
-      } catch (retryError) {
-        if (getHttpStatus(retryError) !== 404) throw retryError;
+        result = await getTransaction(candidateId);
+      } catch (error) {
+        if (getHttpStatus(error) === 404) {
+          notFoundCount += 1;
+          continue;
+        }
+        throw error;
+      }
+
+      foundDetails = true;
+      if (result.clientReferenceInformation?.code !== orderId) continue;
+
+      const amountValue = result.orderInformation?.amountDetails?.totalAmount;
+      const paidAmount = Number(amountValue);
+      if (!isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01) {
+        failureReason = `Amount mismatch: paid ${amountValue ?? 'unknown'}, expected ${expectedAmount.toFixed(2)}`;
+        continue;
+      }
+      const currency = result.orderInformation?.amountDetails?.currency;
+      if (currency !== 'BWP') {
+        failureReason = `Currency mismatch: expected BWP, received ${currency || 'unknown'}`;
+        continue;
+      }
+
+      const applications = result.applicationInformation?.applications || [];
+      const authApplication = applications.find((application) => application.name === 'ics_auth');
+      const captureApplication = applications.find((application) => application.name === 'ics_bill');
+      const authSucceeded = authApplication?.rFlag === 'SOK';
+      const captureSucceeded = captureApplication?.rFlag === 'SOK';
+
+      if (expectedOutcome === 'success') {
+        if (authSucceeded && (captureSucceeded || !captureApplication)) {
+          const status = captureSucceeded ? 'CAPTURED' : 'AUTHORIZED';
+          return {
+            ok: true,
+            reason: status,
+            transactionId: candidateId,
+            status,
+          };
+        }
+        failureReason = authSucceeded
+          ? 'Transaction was authorized but capture is not successful'
+          : 'Transaction authorization/capture was not successful';
+        continue;
+      }
+
+      if (!authSucceeded && authApplication) {
         return {
-          ok: false,
-          reason: 'Transaction is not available in CyberSource reporting yet',
-          retryable: true,
+          ok: true,
+          reason: 'DECLINED',
+          transactionId: candidateId,
+          status: 'DECLINED',
         };
       }
     }
 
-    if (result.clientReferenceInformation?.code !== orderId) {
-      return { ok: false, reason: 'Transaction reference does not match this booking' };
+    if (!foundDetails || notFoundCount === candidateIds.length) {
+      return {
+        ok: false,
+        reason: 'Transaction is not available in CyberSource reporting yet',
+        retryable: true,
+      };
     }
-
-    const status = String(result?.status || '').toUpperCase();
-    const acceptedStatuses = expectedOutcome === 'success'
-      ? ['AUTHORIZED', 'CAPTURED']
-      : ['DECLINED', 'CANCELLED', 'FAILED', 'EXPIRED', 'VOIDED', 'REVERSED'];
-    if (!acceptedStatuses.includes(status)) {
-      return { ok: false, reason: `Transaction status is ${status || 'unknown'}`, status };
-    }
-
-    const amountValue = result.orderInformation?.amountDetails?.totalAmount;
-    const paidAmount = Number(amountValue);
-    if (!isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01) {
-      return { ok: false, reason: `Amount mismatch: paid ${amountValue ?? 'unknown'}, expected ${expectedAmount.toFixed(2)}` };
-    }
-    const currency = result.orderInformation?.amountDetails?.currency;
-    if (currency !== 'BWP') {
-      return { ok: false, reason: `Currency mismatch: expected BWP, received ${currency || 'unknown'}` };
-    }
-
-    return { ok: true, reason: status, transactionId: verifiedTransactionId, status };
+    return { ok: false, reason: failureReason };
   } catch (err) {
     const status = getHttpStatus(err);
     console.error('[CYBERSOURCE-VERIFY] Verification request failed', { orderId, status });

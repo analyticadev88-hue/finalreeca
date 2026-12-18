@@ -30,6 +30,15 @@ export async function POST(request: NextRequest) {
 
   for (const booking of bookings) {
     const verification = await verifyWithCybersource(null, booking.orderId, booking.totalPrice);
+    console.log('[CYBS-RECONCILE] Booking check', {
+      orderId: booking.orderId,
+      paymentMode: booking.paymentMode,
+      result: verification.ok ? 'paid' : 'not_paid',
+      reason: verification.reason,
+      transactionId: verification.transactionId,
+      status: verification.status,
+      retryable: verification.retryable,
+    });
 
     if (!verification.ok) {
       results.push({
