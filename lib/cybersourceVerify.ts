@@ -45,6 +45,19 @@ const getHttpStatus = (error: unknown): number | undefined => {
   return typeof status === 'number' ? status : undefined;
 };
 
+const isEmptySearchResponse = (error: unknown): boolean => {
+  if (!isRecord(error) || !isRecord(error.response)) return false;
+  const text = error.response.text;
+  if (typeof text !== 'string') return false;
+  try {
+    const body: unknown = JSON.parse(text);
+    if (!isRecord(body)) return false;
+    return body.count === 0 || body.totalCount === 0;
+  } catch {
+    return false;
+  }
+};
+
 // paymentResult is the decoded complete() JWT payload (or the raw JWT string).
 // Pull the Cybersource transaction id out of whichever shape arrives.
 export const extractTransactionId = (paymentResult: unknown): string | null => {
@@ -110,12 +123,18 @@ export const verifyWithCybersource = async (
           .filter((id): id is string => Boolean(id));
       }
 
-      const results = await new Promise<TransactionSearchResponse>((resolve, reject) => {
-        searchApi.getSearch(searchId, (error, data) => {
-          if (error) reject(error);
-          else resolve(data);
+      let results: TransactionSearchResponse;
+      try {
+        results = await new Promise<TransactionSearchResponse>((resolve, reject) => {
+          searchApi.getSearch(searchId, (error, data) => {
+            if (error) reject(error);
+            else resolve(data);
+          });
         });
-      });
+      } catch (error) {
+        if (getHttpStatus(error) === 404 && isEmptySearchResponse(error)) return [];
+        throw error;
+      }
 
       return (results._embedded?.transactionSummaries || [])
         .map((item) => item.id || item.requestId || item.transactionId)
@@ -132,15 +151,27 @@ export const verifyWithCybersource = async (
       });
 
     const candidateIds = transactionId ? [transactionId] : [];
-    const searchedIds = await searchTransactionIds();
-    for (const searchedId of searchedIds) {
-      if (!candidateIds.includes(searchedId)) candidateIds.push(searchedId);
+    let searchFailed = false;
+    let searchReturnedNoMatches = false;
+    try {
+      const searchedIds = await searchTransactionIds();
+      searchReturnedNoMatches = searchedIds.length === 0;
+      for (const searchedId of searchedIds) {
+        if (!candidateIds.includes(searchedId)) candidateIds.push(searchedId);
+      }
+    } catch (error) {
+      // A known Request ID can still be verified directly if reference search
+      // is temporarily unavailable.
+      if (!transactionId) throw error;
+      searchFailed = true;
     }
 
     if (candidateIds.length === 0) {
       return {
         ok: false,
-        reason: 'Transaction is not available in CyberSource reporting yet',
+        reason: searchReturnedNoMatches
+          ? 'CyberSource found no transactions for this booking reference'
+          : 'Transaction is not available in CyberSource reporting yet',
         retryable: true,
       };
     }
@@ -212,6 +243,13 @@ export const verifyWithCybersource = async (
       return {
         ok: false,
         reason: 'Transaction is not available in CyberSource reporting yet',
+        retryable: true,
+      };
+    }
+    if (searchFailed && !foundDetails) {
+      return {
+        ok: false,
+        reason: 'Transaction reference search and direct lookup are not currently available',
         retryable: true,
       };
     }
