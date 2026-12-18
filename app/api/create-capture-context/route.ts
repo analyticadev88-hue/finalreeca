@@ -105,18 +105,18 @@ export async function POST(request: NextRequest) {
       allowedOrigins.add(parsedOrigin.origin);
     }
     const requestOrigin = request.headers.get('origin');
+    let normalizedRequestOrigin: string | null = null;
     if (requestOrigin) {
-      let normalizedRequestOrigin: string;
       try {
-        normalizedRequestOrigin = new URL(requestOrigin).origin;
+        const parsedOrigin = new URL(requestOrigin);
+        const isLocalTestOrigin =
+          runEnvironment.includes('apitest') &&
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(requestOrigin);
+        if (parsedOrigin.protocol === 'https:' || isLocalTestOrigin) {
+          normalizedRequestOrigin = parsedOrigin.origin;
+        }
       } catch {
-        return NextResponse.json({ error: 'Invalid request origin' }, { status: 400 });
-      }
-      const isLocalTestOrigin =
-        runEnvironment.includes('apitest') &&
-        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(requestOrigin);
-      if (!allowedOrigins.has(normalizedRequestOrigin) && !isLocalTestOrigin) {
-        return NextResponse.json({ error: 'Request origin is not allowed' }, { status: 403 });
+        console.warn('[CAPTURE-CONTEXT] Ignoring invalid request origin');
       }
     }
 
@@ -259,7 +259,7 @@ export async function POST(request: NextRequest) {
     // origin means the payment UI silently refuses to render. http://localhost
     // is only valid on the test environment — live rejects non-https origins.
     const targetOrigins = [
-      ...new Set([configuredOrigin, requestOrigin ? new URL(requestOrigin).origin : null].filter(
+      ...new Set([...allowedOrigins, normalizedRequestOrigin].filter(
         (origin): origin is string => Boolean(origin)
       )),
     ];
