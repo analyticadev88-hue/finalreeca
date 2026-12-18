@@ -38,6 +38,13 @@ export const buildCybersourceConfig = (): CybersourceConfig | null => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
+const getHttpStatus = (error: unknown): number | undefined => {
+  if (!isRecord(error)) return undefined;
+  const response = isRecord(error.response) ? error.response : {};
+  const status = error.status ?? response.status;
+  return typeof status === 'number' ? status : undefined;
+};
+
 // paymentResult is the decoded complete() JWT payload (or the raw JWT string).
 // Pull the Cybersource transaction id out of whichever shape arrives.
 export const extractTransactionId = (paymentResult: unknown): string | null => {
@@ -66,17 +73,14 @@ export const verifyWithCybersource = async (
   orderId: string,
   expectedAmount: number,
   expectedOutcome: 'success' | 'failure' = 'success'
-): Promise<{ ok: boolean; reason: string; transactionId?: string; status?: string }> => {
+): Promise<{ ok: boolean; reason: string; transactionId?: string; status?: string; retryable?: boolean }> => {
   const config = buildCybersourceConfig();
   if (!config) {
     return { ok: false, reason: 'Payment gateway is not configured' };
   }
   try {
     const apiClient = new cybersourceRestApi.ApiClient();
-
-    // Fallback: no transaction id available — find the transaction by the
-    // orderId we set as clientReferenceInformation.code.
-    if (!transactionId) {
+    const searchTransactionId = async (): Promise<string | null> => {
       const searchApi = new cybersourceRestApi.SearchTransactionsApi(config, apiClient);
       const searchRequest = {
         save: false,
@@ -88,21 +92,60 @@ export const verifyWithCybersource = async (
           else resolve(data);
         });
       });
-      const transactions = searchResult?._embedded?.transactionSummaries || [];
-      transactionId = transactions[0]?.id || null;
-      if (!transactionId) {
-        return { ok: false, reason: 'No transaction found for this order' };
+      return searchResult?._embedded?.transactionSummaries?.[0]?.id || null;
+    };
+
+    // The transaction may not be indexed immediately. Search by our booking
+    // reference when the browser supplied no usable ID.
+    let verifiedTransactionId = transactionId;
+    if (!verifiedTransactionId) {
+      verifiedTransactionId = await searchTransactionId();
+      if (!verifiedTransactionId) {
+        return {
+          ok: false,
+          reason: 'Transaction is not available in CyberSource reporting yet',
+          retryable: true,
+        };
       }
     }
 
-    const verifiedTransactionId = transactionId;
     const transactionApi = new cybersourceRestApi.TransactionDetailsApi(config, apiClient);
-    const result = await new Promise<TransactionDetails>((resolve, reject) => {
-      transactionApi.getTransaction(verifiedTransactionId, (error, data) => {
-        if (error) reject(error);
-        else resolve(data);
+    const getTransaction = (id: string) =>
+      new Promise<TransactionDetails>((resolve, reject) => {
+        transactionApi.getTransaction(id, (error, data) => {
+          if (error) reject(error);
+          else resolve(data);
+        });
       });
-    });
+    let result: TransactionDetails;
+    try {
+      result = await getTransaction(verifiedTransactionId);
+    } catch (error) {
+      if (getHttpStatus(error) !== 404) throw error;
+
+      // The client result can contain an ID that TSS does not recognize.
+      // Resolve it from our booking reference before deciding the transaction
+      // is still unavailable.
+      const searchedId = await searchTransactionId();
+      if (!searchedId || searchedId === verifiedTransactionId) {
+        return {
+          ok: false,
+          reason: 'Transaction is not available in CyberSource reporting yet',
+          retryable: true,
+        };
+      }
+      verifiedTransactionId = searchedId;
+      try {
+        result = await getTransaction(verifiedTransactionId);
+      } catch (retryError) {
+        if (getHttpStatus(retryError) !== 404) throw retryError;
+        return {
+          ok: false,
+          reason: 'Transaction is not available in CyberSource reporting yet',
+          retryable: true,
+        };
+      }
+    }
 
     if (result.clientReferenceInformation?.code !== orderId) {
       return { ok: false, reason: 'Transaction reference does not match this booking' };
@@ -128,7 +171,15 @@ export const verifyWithCybersource = async (
 
     return { ok: true, reason: status, transactionId: verifiedTransactionId, status };
   } catch (err) {
-    console.error('[CYBERSOURCE-VERIFY] Verification failed:', err instanceof Error ? err.message : err);
+    const status = getHttpStatus(err);
+    console.error('[CYBERSOURCE-VERIFY] Verification request failed', { orderId, status });
+    if (status === 404) {
+      return {
+        ok: false,
+        reason: 'Transaction is not available in CyberSource reporting yet',
+        retryable: true,
+      };
+    }
     return { ok: false, reason: 'Could not verify transaction with payment gateway' };
   }
 };

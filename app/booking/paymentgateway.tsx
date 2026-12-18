@@ -430,6 +430,7 @@ export default function PaymentGateway(props: PaymentGatewayProps) {
   const verifyPayment = async (paymentResult: unknown, orderId: string) => {
     setIsProcessing(true);
     setShowCheckout(false);
+    const confirmationUrl = `/payment/success?order_id=${encodeURIComponent(orderId)}&gateway=cybersource`;
     try {
       const res = await fetch('/api/unified-checkout-webhook', {
         method: 'POST',
@@ -442,26 +443,18 @@ export default function PaymentGateway(props: PaymentGatewayProps) {
       });
 
       if (res.ok) {
-        window.location.href = `/payment/success?order_id=${orderId}`;
+        window.location.href = confirmationUrl;
         return;
       }
 
-      // Verification failed (declined by issuer, amount mismatch, gateway
-      // unreachable...). Keep the customer on the page so they can retry
-      // instead of stranding them on a dead-end failure page.
-      const data = await res.json().catch(() => ({}));
-      console.error('Payment verification failed:', res.status, data?.error);
-      setError(
-        `We could not confirm your payment (${data?.error || 'verification failed'}). ` +
-        'If the payment was declined, no money was taken — you can try again with a different card. ' +
-        'If money left your account, contact support with your booking reference.'
-      );
-      setPaymentProcessing(false);
-      setIsProcessing(false);
+      // The payment may have been accepted even when CyberSource's reporting
+      // API has not indexed it yet. Never invite the customer to pay twice.
+      console.warn('CyberSource confirmation is pending:', res.status);
+      window.location.href = confirmationUrl;
     } catch {
-      setError('Failed to verify payment. Please try again, or contact support if the problem persists.');
-      setPaymentProcessing(false);
-      setIsProcessing(false);
+      // Reconcile by booking reference on the confirmation page rather than
+      // returning to checkout after a network error.
+      window.location.href = confirmationUrl;
     }
   };
 

@@ -52,6 +52,12 @@ export async function POST(request: NextRequest) {
       const verification = await verifyWithCybersource(clientTransactionId, orderId, booking.totalPrice);
       if (!verification.ok) {
         console.warn(`[WEBHOOK] Payment verification rejected for order ${orderId}: ${verification.reason}`);
+        if (verification.retryable) {
+          return NextResponse.json(
+            { pending: true, error: verification.reason },
+            { status: 202 }
+          );
+        }
         return NextResponse.json({ error: `Payment could not be verified: ${verification.reason}` }, { status: 402 });
       }
 
@@ -86,6 +92,12 @@ export async function POST(request: NextRequest) {
       );
       if (!verification.ok) {
         console.warn(`[WEBHOOK] Payment failure rejected for order ${orderId}: ${verification.reason}`);
+        if (verification.retryable) {
+          return NextResponse.json(
+            { pending: true, error: verification.reason },
+            { status: 202 }
+          );
+        }
         return NextResponse.json({ error: `Payment outcome could not be verified: ${verification.reason}` }, { status: 402 });
       }
 

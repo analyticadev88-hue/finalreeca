@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 
 function PaymentSuccessContent({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
   const [orderId, setOrderId] = useState('');
+  const [gateway, setGateway] = useState('');
   const [status, setStatus] = useState<'loading' | 'paid' | 'pending' | 'failed' | 'error'>('loading');
   const [booking, setBooking] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -19,10 +20,13 @@ function PaymentSuccessContent({ searchParams }: { searchParams: Promise<{ [key:
       if (typeof window !== 'undefined') {
         const urlParams = new URLSearchParams(window.location.search);
         oid = urlParams.get('order_id') || '';
+        setGateway(urlParams.get('gateway') || '');
       }
       if (!oid) {
         const params = await searchParams;
         oid = Array.isArray(params.order_id) ? params.order_id[0] : params.order_id || '';
+        const queryGateway = Array.isArray(params.gateway) ? params.gateway[0] : params.gateway;
+        if (queryGateway) setGateway(queryGateway);
       }
       setOrderId(oid);
     })();
@@ -32,6 +36,66 @@ function PaymentSuccessContent({ searchParams }: { searchParams: Promise<{ [key:
   useEffect(() => {
     if (!orderId) return;
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    if (gateway === 'cybersource') {
+      const verifyCyberSource = async () => {
+        setStatus(retryCount === 0 ? 'loading' : 'pending');
+        setError(null);
+        try {
+          const confirmResponse = await fetch('/api/unified-checkout-webhook', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId, status: 'success' }),
+            cache: 'no-store',
+          });
+          const confirmation = await confirmResponse.json();
+          if (cancelled) return;
+
+          if (confirmResponse.status === 202 || confirmation.pending) {
+            setStatus('pending');
+            if (retryCount < 5) {
+              retryTimer = setTimeout(() => setRetryCount((count) => count + 1), 5 * 60 * 1000);
+            }
+            return;
+          }
+
+          if (!confirmResponse.ok) {
+            setStatus('error');
+            setError(confirmation.error || 'Could not verify the CyberSource payment.');
+            return;
+          }
+
+          const bookingResponse = await fetch(`/api/dpo-verify-payment?order_id=${encodeURIComponent(orderId)}`, {
+            method: 'GET',
+            cache: 'no-store',
+          });
+          const bookingData = await bookingResponse.json();
+          if (cancelled) return;
+          if (bookingResponse.ok && bookingData.paymentStatus === 'paid') {
+            setStatus('paid');
+            setBooking(bookingData.booking);
+          } else {
+            setStatus('error');
+            setError(bookingData.error || 'Payment was verified, but the booking confirmation could not be loaded.');
+          }
+        } catch {
+          if (cancelled) return;
+          setStatus('pending');
+          setError(null);
+          if (retryCount < 5) {
+            retryTimer = setTimeout(() => setRetryCount((count) => count + 1), 5 * 60 * 1000);
+          }
+        }
+      };
+
+      verifyCyberSource();
+      return () => {
+        cancelled = true;
+        if (retryTimer) clearTimeout(retryTimer);
+      };
+    }
+
     const verify = async () => {
       setStatus('loading');
       setError(null);
@@ -66,9 +130,12 @@ function PaymentSuccessContent({ searchParams }: { searchParams: Promise<{ [key:
       }
     };
     verify();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId, retryCount]);
+  }, [orderId, gateway, retryCount]);
 
   // Retry handler
   const handleRetry = () => setRetryCount(c => c + 1);
@@ -128,8 +195,19 @@ function PaymentSuccessContent({ searchParams }: { searchParams: Promise<{ [key:
           )}
           {status === 'pending' && (
             <>
-              <p className="text-gray-600">Your payment is being processed. This may take a few seconds.</p>
+              <p className="text-gray-600">
+                {gateway === 'cybersource'
+                  ? 'Your payment was submitted and is waiting for CyberSource confirmation. Do not pay again. We will check automatically every five minutes.'
+                  : 'Your payment is being processed. This may take a few seconds.'}
+              </p>
+              {gateway === 'cybersource' && retryCount >= 5 ? (
+                <p className="mt-3 text-sm text-gray-500">
+                  Confirmation is taking longer than expected. Contact support with your booking reference; do not submit another payment.
+                </p>
+              ) : null}
+              {gateway !== 'cybersource' && (
               <Button onClick={handleRetry} variant="outline" className="mt-5 rounded-xl">Retry Verification</Button>
+              )}
             </>
           )}
           {(status === 'failed' || status === 'error') && (

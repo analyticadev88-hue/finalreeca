@@ -128,6 +128,9 @@ export async function POST(request: NextRequest) {
       const verification = await verifyWithCybersource(transactionId, orderId, booking.totalPrice, 'failure');
       if (!verification.ok || !failureStates.includes(verification.status || '')) {
         console.warn(`[CYBS-WEBHOOK] Failure notification rejected for order ${orderId}: ${verification.reason}`);
+        if (verification.retryable) {
+          return NextResponse.json({ error: 'Transaction is not available yet' }, { status: 503 });
+        }
         return NextResponse.json({ received: true });
       }
 
@@ -160,6 +163,9 @@ export async function POST(request: NextRequest) {
     const verification = await verifyWithCybersource(transactionId, orderId, booking.totalPrice);
     if (!verification.ok) {
       console.warn(`[CYBS-WEBHOOK] Verification rejected for order ${orderId}: ${verification.reason}`);
+      if (verification.retryable) {
+        return NextResponse.json({ error: 'Transaction is not available yet' }, { status: 503 });
+      }
       return NextResponse.json({ received: true });
     }
 
