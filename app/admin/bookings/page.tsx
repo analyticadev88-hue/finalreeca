@@ -118,6 +118,7 @@ export default function BookingsManagement() {
   const [email, setEmail] = useState("");
   const [showAmendModal, setShowAmendModal] = useState(false);
   const [markPaidLoading, setMarkPaidLoading] = useState(false);
+  const [reconcileLoading, setReconcileLoading] = useState(false);
   const [nullifyLoading, setNullifyLoading] = useState(false);
   const [sendTicketLoading, setSendTicketLoading] = useState(false);
   const [downloadTicketLoading, setDownloadTicketLoading] = useState(false);
@@ -220,6 +221,32 @@ export default function BookingsManagement() {
       setBookings(data);
     } catch (error) {
       console.error("Error fetching bookings:", error);
+    }
+  };
+
+  const reconcileCyberSourcePayments = async (orderId?: string) => {
+    setReconcileLoading(true);
+    try {
+      const response = await fetch("/api/admin/reconcile-cybersource", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(orderId ? { orderId } : {}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "CyberSource reconciliation failed");
+
+      await fetchBookings();
+      setModalType(data.paid > 0 ? "success" : "error");
+      setModalMessage(
+        `Checked ${data.checked} CyberSource booking${data.checked === 1 ? "" : "s"}: ` +
+        `${data.paid} paid, ${data.pending} pending, ${data.failed} rejected.`
+      );
+    } catch (error) {
+      setModalType("error");
+      setModalMessage(error instanceof Error ? error.message : "CyberSource reconciliation failed");
+    } finally {
+      setReconcileLoading(false);
     }
   };
 
@@ -833,10 +860,21 @@ export default function BookingsManagement() {
   return (
     <div className="p-2 sm:p-6" style={{ backgroundColor: colors.muted, minHeight: '100vh' }}>
       <Card className="border border-gray-200 shadow-sm mb-4" style={{ backgroundColor: colors.light }}>
-        <CardHeader className="p-3 sm:p-4">
+        <CardHeader className="p-3 sm:p-4 flex-row items-center justify-between">
           <CardTitle className="text-sm sm:text-base font-semibold" style={{ color: colors.primary }}>
             Manage Bookings
           </CardTitle>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={reconcileLoading}
+            onClick={() => reconcileCyberSourcePayments()}
+            className="text-xs sm:text-sm"
+          >
+            <Repeat className="h-3.5 w-3.5 mr-1.5" />
+            {reconcileLoading ? "Checking..." : "Check CyberSource"}
+          </Button>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-3">
