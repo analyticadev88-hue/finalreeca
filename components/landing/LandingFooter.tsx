@@ -126,7 +126,7 @@ export default function LandingFooter() {
         <div className="border-t border-white/10 mt-14 pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-sm text-gray-500">
           <p>© {currentYear} REECA Travel. All rights reserved.</p>
           <a
-            href="https://toporapula.vercel.app/"
+            href="https://toporapula.dev/"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-gray-400 transition-colors"

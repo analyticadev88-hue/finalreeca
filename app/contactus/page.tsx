@@ -483,7 +483,7 @@ export default function ContactUs() {
     </div>
     <div className="mt-8 text-center">
       <a
-        href="https://toporapula.vercel.app/"
+        href="https://toporapula.dev/"
         target="_blank"
         rel="noopener noreferrer"
         className="text-gray-500 hover:text-gray-400"
