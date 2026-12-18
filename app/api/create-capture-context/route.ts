@@ -86,8 +86,14 @@ export async function POST(request: NextRequest) {
     }
 
     const configuredUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://reecabus.co.bw';
-    const configuredOrigin = new URL(configuredUrl).origin;
+    const configuredAppUrl = new URL(configuredUrl);
+    const configuredOrigin = configuredAppUrl.origin;
     const allowedOrigins = new Set<string>([configuredOrigin]);
+    if (configuredAppUrl.hostname === 'reecabus.co.bw') {
+      allowedOrigins.add('https://www.reecabus.co.bw');
+    } else if (configuredAppUrl.hostname === 'www.reecabus.co.bw') {
+      allowedOrigins.add('https://reecabus.co.bw');
+    }
     for (const origin of (process.env.CYBERSOURCE_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean)) {
       const parsedOrigin = new URL(origin);
       const isLocalTestOrigin =
