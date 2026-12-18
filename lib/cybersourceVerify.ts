@@ -177,7 +177,9 @@ export const verifyWithCybersource = async (
     }
 
     let foundDetails = false;
+    let foundReferenceMatch = false;
     let notFoundCount = 0;
+    let foundAmountBearingTransaction = false;
     let failureReason = 'Transaction authorization/capture was not successful';
 
     for (const candidateId of candidateIds) {
@@ -194,11 +196,16 @@ export const verifyWithCybersource = async (
 
       foundDetails = true;
       if (result.clientReferenceInformation?.code !== orderId) continue;
+      foundReferenceMatch = true;
 
       const amountValue = result.orderInformation?.amountDetails?.totalAmount;
+      if (amountValue === undefined || amountValue === null || amountValue === '') {
+        continue;
+      }
+      foundAmountBearingTransaction = true;
       const paidAmount = Number(amountValue);
       if (!isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01) {
-        failureReason = `Amount mismatch: paid ${amountValue ?? 'unknown'}, expected ${expectedAmount.toFixed(2)}`;
+        failureReason = `Amount mismatch: paid ${amountValue}, expected ${expectedAmount.toFixed(2)}`;
         continue;
       }
       const currency = result.orderInformation?.amountDetails?.currency;
@@ -250,6 +257,16 @@ export const verifyWithCybersource = async (
       return {
         ok: false,
         reason: 'Transaction reference search and direct lookup are not currently available',
+        retryable: true,
+      };
+    }
+    if (!foundReferenceMatch) {
+      return { ok: false, reason: 'Transaction reference does not match this booking' };
+    }
+    if (!foundAmountBearingTransaction) {
+      return {
+        ok: false,
+        reason: 'CyberSource found only authentication/setup records; no payment transaction is available yet',
         retryable: true,
       };
     }
