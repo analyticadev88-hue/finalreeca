@@ -74,6 +74,7 @@ interface Booking {
   paymentMethod: string;
   paymentStatus: string;
   bookingStatus: string;
+  nullifiedAt?: Date | string | null;
   specialRequests?: string;
   passengerList?: Passenger[];
   tripId?: string;
@@ -81,6 +82,8 @@ interface Booking {
   returnTrip?: TripData;
   addons?: BookingAddonItem[];
 }
+
+type BookingHistoryTab = "all" | "active" | "cancelled" | "nullified";
 
 export default function BookingsManagement() {
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -92,6 +95,7 @@ export default function BookingsManagement() {
   const [showBookingDetails, setShowBookingDetails] = useState(false);
   const [showPrintTicket, setShowPrintTicket] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [bookingHistoryTab, setBookingHistoryTab] = useState<BookingHistoryTab>("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentMethodFilter, setPaymentMethodFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("all"); // all, today, tomorrow, custom
@@ -120,6 +124,12 @@ export default function BookingsManagement() {
   const [markPaidLoading, setMarkPaidLoading] = useState(false);
   const [reconcileLoading, setReconcileLoading] = useState(false);
   const [nullifyLoading, setNullifyLoading] = useState(false);
+  const [reinstateLoading, setReinstateLoading] = useState(false);
+  const [reinstateConflict, setReinstateConflict] = useState<{
+    bookingId: string;
+    conflicts: Record<string, string[]>;
+    suggestedSeats: Record<string, string[]>;
+  } | null>(null);
   const [sendTicketLoading, setSendTicketLoading] = useState(false);
   const [downloadTicketLoading, setDownloadTicketLoading] = useState(false);
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
@@ -287,6 +297,14 @@ export default function BookingsManagement() {
   }, [showRescheduleModal, selectedBooking]);
 
   const filteredBookings = bookings.filter((booking) => {
+    const bookingState = booking.bookingStatus?.toLowerCase();
+    const matchesHistoryTab =
+      bookingHistoryTab === "all" ||
+      (bookingHistoryTab === "active" && bookingState !== "cancelled" && bookingState !== "nullified") ||
+      (bookingHistoryTab === "cancelled" && bookingState === "cancelled") ||
+      (bookingHistoryTab === "nullified" && bookingState === "nullified");
+    if (!matchesHistoryTab) return false;
+
     const term = searchTerm.toLowerCase();
     const matchesSeat =
       (booking.seats || []).some(s => String(s).toLowerCase().includes(term)) ||
@@ -359,6 +377,7 @@ export default function BookingsManagement() {
   const prevPage = () => currentPage > 1 && setCurrentPage(currentPage - 1);
 
   const handleViewBooking = (booking: Booking) => {
+    setReinstateConflict(null);
     setSelectedBooking(booking);
     setShowBookingDetails(true);
     setEmail(booking.email);
@@ -493,11 +512,57 @@ export default function BookingsManagement() {
       await fetchBookings();
       setSelectedBookingIds(prev => prev.filter(id => id !== booking.id));
       setShowBookingDetails(false);
+      setReinstateConflict(null);
       alert("Booking nullified and seats freed.");
     } catch (error) {
       alert("Failed to nullify booking.");
     } finally {
       setNullifyLoading(false);
+    }
+  };
+
+  const handleReinstateBooking = async (
+    booking: Booking,
+    suggestedSeats?: { departure: string[]; return: string[] }
+  ) => {
+    setReinstateLoading(true);
+    setModalMessage(null);
+    try {
+      const response = await fetch("/api/admin/booking/reinstate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          bookingId: booking.id,
+          ...(suggestedSeats
+            ? { departureSeats: suggestedSeats.departure, returnSeats: suggestedSeats.return }
+            : {}),
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 409 && data.suggestedSeats) {
+        setReinstateConflict({
+          bookingId: booking.id,
+          conflicts: data.conflicts || {},
+          suggestedSeats: data.suggestedSeats,
+        });
+        return;
+      }
+      if (!response.ok) throw new Error(data.error || "Failed to reinstate booking");
+
+      setReinstateConflict(null);
+      await fetchBookings();
+      setShowBookingDetails(false);
+      setSelectedBookingIds((prev) => prev.filter((id) => id !== booking.id));
+      setModalType("success");
+      setModalMessage(
+        `Booking reinstated. Payment status remains ${data.paymentStatus}; it was not changed.`
+      );
+    } catch (error) {
+      setModalType("error");
+      setModalMessage(error instanceof Error ? error.message : "Failed to reinstate booking");
+    } finally {
+      setReinstateLoading(false);
     }
   };
 
@@ -512,7 +577,7 @@ export default function BookingsManagement() {
     if (selectedBookings.length === 0) return;
 
     const confirmed = window.confirm(
-      `Nullify ${selectedBookings.length} selected booking${selectedBookings.length === 1 ? "" : "s"}? This will delete the bookings and free their seats.`
+      `Nullify ${selectedBookings.length} selected booking${selectedBookings.length === 1 ? "" : "s"}? Their details will be preserved, and their seats will be freed.`
     );
     if (!confirmed) return;
 
@@ -881,6 +946,32 @@ export default function BookingsManagement() {
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Booking history">
+              {([
+                ["all", "All", bookings.length],
+                ["active", "Active", bookings.filter((booking) => !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase())).length],
+                ["cancelled", "Cancelled", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "cancelled").length],
+                ["nullified", "Nullified", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "nullified").length],
+              ] as const).map(([tab, label, count]) => (
+                <Button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={bookingHistoryTab === tab}
+                  variant={bookingHistoryTab === tab ? "default" : "outline"}
+                  size="sm"
+                  className="text-xs sm:text-sm"
+                  style={bookingHistoryTab === tab ? { backgroundColor: colors.primary, color: colors.light } : undefined}
+                  onClick={() => {
+                    setBookingHistoryTab(tab);
+                    setCurrentPage(1);
+                    setSelectedBookingIds([]);
+                  }}
+                >
+                  {label} ({count})
+                </Button>
+              ))}
+            </div>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
               <Input
@@ -1755,6 +1846,16 @@ export default function BookingsManagement() {
                     <Edit3 className="h-3 w-3 sm:h-4 sm:w-4 mr-1" />
                     Amend Details
                   </Button>
+                  {["cancelled", "nullified"].includes(selectedBooking.bookingStatus?.toLowerCase()) && (
+                    <Button
+                      variant="outline"
+                      className="flex-1 text-xs sm:text-sm h-9 border-teal-600 text-teal-800 bg-teal-50 hover:bg-teal-100"
+                      onClick={() => handleReinstateBooking(selectedBooking)}
+                      disabled={reinstateLoading}
+                    >
+                      {reinstateLoading ? "Checking seats..." : "Reinstate Booking"}
+                    </Button>
+                  )}
                   {(selectedBooking.paymentStatus?.toLowerCase() === 'pending' || selectedBooking.bookingStatus?.toLowerCase() === 'confirmed') && (
                     <Button
                       variant="outline"
@@ -1767,6 +1868,42 @@ export default function BookingsManagement() {
                     </Button>
                   )}
                 </div>
+                {reinstateConflict?.bookingId === selectedBooking.id && (
+                  <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs sm:text-sm text-amber-950">
+                    <p className="font-semibold">Some original seats are no longer available.</p>
+                    {Object.entries(reinstateConflict.conflicts).map(([leg, seats]) => (
+                      <p key={leg} className="mt-1">
+                        {leg === "departure" ? "Departure" : "Return"} conflicts: {seats.length ? seats.join(", ") : "seat selection"}
+                      </p>
+                    ))}
+                    <p className="mt-2">
+                      Suggested seats — departure: {(reinstateConflict.suggestedSeats.departure || []).join(", ") || "none"}
+                      {selectedBooking.returnTrip
+                        ? `; return: ${(reinstateConflict.suggestedSeats.return || []).join(", ") || "none"}`
+                        : ""}
+                    </p>
+                    {reinstateConflict.suggestedSeats.departure?.length === selectedBooking.seats.length &&
+                      (!selectedBooking.returnTrip ||
+                        reinstateConflict.suggestedSeats.return?.length === selectedBooking.returnTrip.seats.length) ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="mt-3 bg-amber-800 text-white hover:bg-amber-900"
+                        disabled={reinstateLoading}
+                        onClick={() => handleReinstateBooking(selectedBooking, {
+                          departure: reinstateConflict.suggestedSeats.departure,
+                          return: reinstateConflict.suggestedSeats.return || [],
+                        })}
+                      >
+                        {reinstateLoading ? "Rechecking..." : "Use suggested seats"}
+                      </Button>
+                    ) : (
+                      <p className="mt-2 font-medium">
+                        There aren’t enough free seats to reinstate this booking on the current trip.
+                      </p>
+                    )}
+                  </div>
+                )}
               </section>
             </div>
           )}

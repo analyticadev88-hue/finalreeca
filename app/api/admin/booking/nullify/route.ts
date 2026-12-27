@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyAdminAuth } from '@/lib/adminAuth';
+import { lockSeatSource } from '@/lib/tripParent';
 import jwt from 'jsonwebtoken';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'changeme-in-production';
@@ -9,22 +10,30 @@ async function verifyConsultantAuth(request: NextRequest) {
   const token = request.cookies.get('consultant_token')?.value;
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as any;
-    if (!payload?.id) return null;
-    const consultant = await prisma.consultant.findUnique({
+    const payload = jwt.verify(token, JWT_SECRET) as { id?: string };
+    if (!payload.id) return null;
+    return await prisma.consultant.findUnique({
       where: { id: payload.id },
       select: { id: true, name: true, email: true },
     });
-    return consultant;
   } catch {
     return null;
   }
 }
 
-export async function POST(req: NextRequest) {
-  // Verify admin or consultant authentication
+function parseSeats(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return value.split(',').map((seat) => seat.trim()).filter(Boolean);
+  }
+}
+
+export async function POST(request: NextRequest) {
   const auth = await verifyAdminAuth();
-  const consultant = !auth.authorized ? await verifyConsultantAuth(req) : null;
+  const consultant = !auth.authorized ? await verifyConsultantAuth(request) : null;
   if (!auth.authorized && !consultant) {
     return NextResponse.json(
       { error: 'Unauthorized. Admin or consultant authentication required.' },
@@ -33,138 +42,130 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { bookingId } = await req.json();
+    const body = await request.json();
+    const bookingId = typeof body.bookingId === 'string' ? body.bookingId : '';
     if (!bookingId) {
       return NextResponse.json({ error: 'Missing bookingId' }, { status: 400 });
     }
 
-    // Find the booking with all related data
-    const booking = await prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { 
-        passengers: true,
-        trip: true, // Include trip to get current seat count
-        returnTrip: true // Include return trip if exists
-      },
-    });
-    
-    if (!booking) {
-      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
-    }
-
-    console.log(`[NULLIFY] Processing booking ${booking.orderId}:`, {
-      tripId: booking.tripId,
-      returnTripId: booking.returnTripId,
-      seats: booking.seats,
-      returnSeats: booking.returnSeats,
-      passengerCount: booking.passengers.length
-    });
-
-    // Helper to parse JSON seats array
-    const parseSeatsArray = (seatsString: string | null): string[] => {
-      if (!seatsString) return [];
-      try {
-        const parsed = JSON.parse(seatsString);
-        return Array.isArray(parsed) ? parsed : [];
-      } catch (e) {
-        console.error('Error parsing seats:', e);
-        return [];
-      }
-    };
-
-    // Helper to update trip seats (proper JSON handling)
-    const updateTripSeats = async (tripId: string, seatsToRemove: string[]) => {
-      if (!tripId || seatsToRemove.length === 0) return;
-      
-      const trip = await prisma.trip.findUnique({ where: { id: tripId } });
-      if (!trip) {
-        console.error(`[NULLIFY] Trip ${tripId} not found`);
-        return;
+    const result = await prisma.$transaction(async (tx) => {
+      const initialBooking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        select: { id: true, tripId: true, returnTripId: true, bookingStatus: true },
+      });
+      if (!initialBooking) throw new Error('BOOKING_NOT_FOUND');
+      if (initialBooking.bookingStatus.toLowerCase() === 'nullified') {
+        throw new Error('BOOKING_ALREADY_NULLIFIED');
       }
 
-      // Resolve seat source (parent trip if linked)
-      const seatSourceId = trip.parentTripId || tripId;
-      const seatSource = seatSourceId !== tripId
-        ? await prisma.trip.findUnique({ where: { id: seatSourceId } })
-        : trip;
-      
-      if (!seatSource) {
-        console.error(`[NULLIFY] Seat source trip ${seatSourceId} not found`);
-        return;
+      const tripIds = [initialBooking.tripId, initialBooking.returnTripId].filter(
+        (tripId): tripId is string => Boolean(tripId)
+      );
+      const trips = await tx.trip.findMany({
+        where: { id: { in: tripIds } },
+        select: { id: true, parentTripId: true },
+      });
+      if (trips.length !== tripIds.length) throw new Error('BOOKING_TRIP_NOT_FOUND');
+      const seatSourceIds = Array.from(new Set(trips.map((trip) => trip.parentTripId || trip.id))).sort();
+      for (const seatSourceId of seatSourceIds) await lockSeatSource(tx, seatSourceId);
+
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { passengers: true },
+      });
+      if (!booking) throw new Error('BOOKING_NOT_FOUND');
+      if (booking.bookingStatus.toLowerCase() === 'nullified') {
+        throw new Error('BOOKING_ALREADY_NULLIFIED');
+      }
+      if (booking.bookingStatus.toLowerCase() !== initialBooking.bookingStatus.toLowerCase()) {
+        throw new Error('BOOKING_STATUS_CHANGED');
       }
 
-      // Parse current occupied seats
-      const currentOccupied = parseSeatsArray(seatSource.occupiedSeats);
-      console.log(`[NULLIFY] Trip ${seatSourceId} current occupied:`, currentOccupied);
-      console.log(`[NULLIFY] Seats to remove:`, seatsToRemove);
+      const departureSeats = parseSeats(booking.seats);
+      const returnSeats = parseSeats(booking.returnSeats);
+      const freeSeats = async (tripId: string, seatsToRemove: string[]) => {
+        if (!seatsToRemove.length) return;
+        const trip = await tx.trip.findUnique({
+          where: { id: tripId },
+          select: { id: true, parentTripId: true },
+        });
+        if (!trip) throw new Error(`TRIP_NOT_FOUND:${tripId}`);
+        const seatSourceId = trip.parentTripId || trip.id;
+        const source = await tx.trip.findUnique({ where: { id: seatSourceId } });
+        if (!source) throw new Error(`SEAT_SOURCE_NOT_FOUND:${seatSourceId}`);
 
-      // Remove the seats
-      const newOccupied = currentOccupied.filter(seat => !seatsToRemove.includes(seat));
-      console.log(`[NULLIFY] Trip ${seatSourceId} new occupied:`, newOccupied);
+        const occupiedValue: unknown = source.occupiedSeats ? JSON.parse(source.occupiedSeats) : [];
+        const occupied = Array.isArray(occupiedValue) ? occupiedValue.map(String) : [];
+        const remaining = occupied.filter((seat) => !seatsToRemove.includes(seat));
+        const temporaryLocks = source.tempLockedSeats
+          ? source.tempLockedSeats.split(',').filter(Boolean).length
+          : 0;
+        await tx.trip.update({
+          where: { id: seatSourceId },
+          data: {
+            occupiedSeats: JSON.stringify(remaining),
+            availableSeats: Math.max(0, source.totalSeats - remaining.length - temporaryLocks),
+          },
+        });
+      };
 
-      // Parse temp locked seats
-      const tempLockedCount = seatSource.tempLockedSeats ? seatSource.tempLockedSeats.split(',').filter(Boolean).length : 0;
+      await freeSeats(booking.tripId, departureSeats);
+      if (booking.returnTripId) await freeSeats(booking.returnTripId, returnSeats);
+      await tx.seatReservation.deleteMany({ where: { reservedBy: booking.orderId } });
 
-      // Update the seat source trip
-      await prisma.trip.update({
-        where: { id: seatSourceId },
+      const archivedPassengers = booking.passengers.map((passenger) => ({
+        tripId: passenger.tripId,
+        firstName: passenger.firstName,
+        lastName: passenger.lastName,
+        seatNumber: passenger.seatNumber,
+        title: passenger.title,
+        isReturn: passenger.isReturn,
+        boarded: passenger.boarded,
+        hasInfant: passenger.hasInfant,
+        infantBirthdate: passenger.infantBirthdate,
+        infantName: passenger.infantName,
+        infantPassportNumber: passenger.infantPassportNumber,
+        birthdate: passenger.birthdate,
+        passportNumber: passenger.passportNumber,
+        type: passenger.type,
+        nextOfKinName: passenger.nextOfKinName,
+        nextOfKinPhone: passenger.nextOfKinPhone,
+        phone: passenger.phone,
+      }));
+
+      await tx.passenger.deleteMany({ where: { bookingId } });
+      const updatedBooking = await tx.booking.update({
+        where: { id: bookingId },
         data: {
-          occupiedSeats: JSON.stringify(newOccupied),
-          availableSeats: seatSource.totalSeats - newOccupied.length - tempLockedCount
-        }
+          bookingStatus: 'nullified',
+          nullifiedAt: new Date(),
+          nullifiedPassengers: archivedPassengers,
+        },
       });
 
-      console.log(`[NULLIFY] Trip ${seatSourceId} updated successfully`);
-    };
-
-    // Get seats from booking (departure)
-    const departureSeats = parseSeatsArray(booking.seats);
-    console.log(`[NULLIFY] Departure seats to free:`, departureSeats);
-    
-    // Get return seats if exists
-    const returnSeats = parseSeatsArray(booking.returnSeats);
-    console.log(`[NULLIFY] Return seats to free:`, returnSeats);
-
-    // Free up seats on departure trip
-    if (departureSeats.length > 0) {
-      await updateTripSeats(booking.tripId, departureSeats);
-    }
-
-    // Free up seats on return trip
-    if (booking.returnTripId && returnSeats.length > 0) {
-      await updateTripSeats(booking.returnTripId, returnSeats);
-    }
-
-    // Remove any payment-flow seat holds associated with this booking's order.
-    await prisma.seatReservation.deleteMany({
-      where: { reservedBy: booking.orderId },
+      return { booking: updatedBooking, departureSeats, returnSeats };
     });
 
-    // Delete passengers first (due to foreign key constraint)
-    console.log(`[NULLIFY] Deleting ${booking.passengers.length} passengers`);
-    await prisma.passenger.deleteMany({ where: { bookingId } });
-
-    // Delete the booking
-    console.log(`[NULLIFY] Deleting booking ${booking.orderId}`);
-    await prisma.booking.delete({ where: { id: bookingId } });
-
-    // Log successful nullification
-    console.log(`[NULLIFY] Successfully nullified booking ${booking.orderId}`);
-
-    return NextResponse.json({ 
-      success: true, 
-      message: `Booking ${booking.orderId} nullified successfully`,
-      freedSeats: {
-        departure: departureSeats,
-        return: returnSeats
-      }
+    console.info(`[NULLIFY] Preserved booking ${result.booking.orderId} and freed its seats`);
+    return NextResponse.json({
+      success: true,
+      message: `Booking ${result.booking.orderId} nullified and preserved for reinstatement`,
+      freedSeats: { departure: result.departureSeats, return: result.returnSeats },
     });
-    
-  } catch (err: any) {
-    console.error('[NULLIFY] Error:', err);
-    return NextResponse.json({ 
-      error: 'Server error',
-      details: err.message 
-    }, { status: 500 });
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message === 'BOOKING_NOT_FOUND') {
+      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+    }
+    if (error instanceof Error && error.message === 'BOOKING_ALREADY_NULLIFIED') {
+      return NextResponse.json({ error: 'Booking is already nullified' }, { status: 409 });
+    }
+    if (error instanceof Error && error.message === 'BOOKING_STATUS_CHANGED') {
+      return NextResponse.json({ error: 'Booking status changed; refresh and try again' }, { status: 409 });
+    }
+    console.error('[NULLIFY] Error:', error);
+    return NextResponse.json(
+      { error: 'Server error', details: error instanceof Error ? error.message : 'Unknown error' },
+      { status: 500 }
+    );
   }
 }

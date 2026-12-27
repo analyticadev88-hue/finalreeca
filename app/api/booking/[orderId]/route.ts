@@ -360,7 +360,10 @@ async function syncTripOccupancy(tripId: string) {
       // silently free their seats back into the pool.
       booking: {
         bookingStatus: { notIn: ['cancelled', 'nullified'] },
-        paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] },
+        OR: [
+          { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },
+          { reinstatedAt: { not: null } },
+        ],
       },
     },
     select: { seatNumber: true }

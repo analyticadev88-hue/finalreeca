@@ -172,7 +172,10 @@ export async function findSeatConflicts(
       seatNumber: { in: seatNumbers },
       booking: {
         bookingStatus: { notIn: ['cancelled', 'nullified'] },
-        paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] },
+        OR: [
+          { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },
+          { reinstatedAt: { not: null } },
+        ],
       },
     },
     select: { seatNumber: true },

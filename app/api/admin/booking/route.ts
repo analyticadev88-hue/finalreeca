@@ -19,11 +19,15 @@ function parseSeats(seatsStr: string | null): string[] {
   return seatsStr.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 async function verifyConsultantAuth(req: NextRequest) {
   const token = req.cookies.get('consultant_token')?.value;
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as any;
+    const payload = jwt.verify(token, JWT_SECRET) as { id?: string };
     if (!payload?.id) return null;
     const consultant = await prisma.consultant.findUnique({
       where: { id: payload.id },
@@ -60,21 +64,39 @@ export async function GET(req: NextRequest) {
 
     // Transform the bookings data to match the expected frontend structure
     const formattedBookings = bookings.map((booking) => {
-      const passengerList = (booking.passengers || []).map((p) => ({
-        name: `${p.title || ''} ${p.firstName || ''} ${p.lastName || ''}`.trim(),
-        seat: p.seatNumber || '',
-        type: p.type || 'adult',
-        passportNumber: p.passportNumber || '',
-        hasInfant: p.hasInfant,
-        infantName: p.infantName || '',
-        infantBirthdate: p.infantBirthdate || '',
-        infantPassportNumber: p.infantPassportNumber || '',
-        isReturn: p.isReturn,
-      }));
+      const archivedPassengers: Record<string, unknown>[] = [];
+      if (Array.isArray(booking.nullifiedPassengers)) {
+        for (const passenger of booking.nullifiedPassengers) {
+          if (isRecord(passenger)) archivedPassengers.push(passenger);
+        }
+      }
+      const passengerList = booking.passengers.length > 0
+        ? booking.passengers.map((p) => ({
+            name: `${p.title || ''} ${p.firstName || ''} ${p.lastName || ''}`.trim(),
+            seat: p.seatNumber || '',
+            type: p.type || 'adult',
+            passportNumber: p.passportNumber || '',
+            hasInfant: p.hasInfant,
+            infantName: p.infantName || '',
+            infantBirthdate: p.infantBirthdate || '',
+            infantPassportNumber: p.infantPassportNumber || '',
+            isReturn: p.isReturn,
+        }))
+        : archivedPassengers.map((p) => ({
+            name: `${typeof p.title === 'string' ? p.title : ''} ${typeof p.firstName === 'string' ? p.firstName : ''} ${typeof p.lastName === 'string' ? p.lastName : ''}`.trim(),
+            seat: typeof p.seatNumber === 'string' ? p.seatNumber : '',
+            type: typeof p.type === 'string' ? p.type : 'adult',
+            passportNumber: typeof p.passportNumber === 'string' ? p.passportNumber : '',
+            hasInfant: p.hasInfant === true,
+            infantName: typeof p.infantName === 'string' ? p.infantName : '',
+            infantBirthdate: typeof p.infantBirthdate === 'string' ? p.infantBirthdate : '',
+            infantPassportNumber: typeof p.infantPassportNumber === 'string' ? p.infantPassportNumber : '',
+            isReturn: p.isReturn === true,
+          }));
 
       // Count passengers by leg
-      const outboundPassengers = booking.passengers?.filter(p => !p.isReturn) || [];
-      const returnPassengers = booking.passengers?.filter(p => p.isReturn) || [];
+      const outboundPassengers = passengerList.filter(p => !p.isReturn);
+      const returnPassengers = passengerList.filter(p => p.isReturn);
       const actualPassengers = outboundPassengers.length;
 
       // Build a display name: first passenger name, or purchaser name if no passengers
@@ -86,17 +108,7 @@ export async function GET(req: NextRequest) {
         : booking.userName;
 
       // Build return trip passenger list
-      const returnPassengerList = returnPassengers.map((p) => ({
-        name: `${p.title || ''} ${p.firstName || ''} ${p.lastName || ''}`.trim(),
-        seat: p.seatNumber || '',
-        type: p.type || 'adult',
-        passportNumber: p.passportNumber || '',
-        hasInfant: p.hasInfant,
-        infantName: p.infantName || '',
-        infantBirthdate: p.infantBirthdate || '',
-        infantPassportNumber: p.infantPassportNumber || '',
-        isReturn: p.isReturn,
-      }));
+      const returnPassengerList = returnPassengers;
 
       return {
         id: booking.id,
@@ -123,6 +135,7 @@ export async function GET(req: NextRequest) {
         paymentMethod: booking.paymentMode,
         paymentStatus: booking.paymentStatus,
         bookingStatus: booking.bookingStatus,
+        nullifiedAt: booking.nullifiedAt,
         specialRequests: '',
         addons: normalizeAddons(booking.addons),
         returnTrip: booking.returnTrip ? {

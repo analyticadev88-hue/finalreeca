@@ -74,6 +74,9 @@ model Booking {
   transactionToken    String?
   paymentStatus       String    @default("pending")
   bookingStatus       String    @default("confirmed")
+  nullifiedAt         DateTime?
+  nullifiedPassengers Json?
+  reinstatedAt        DateTime?
   promoCode           String?
   discountAmount      Float     @default(0)
   competitorInfo      Json?

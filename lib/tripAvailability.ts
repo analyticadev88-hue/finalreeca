@@ -90,6 +90,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
               seats: true,
               bookingStatus: true,
               paymentStatus: true,
+              reinstatedAt: true,
             },
           },
           returnBookings: {
@@ -99,6 +100,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
               returnSeats: true,
               bookingStatus: true,
               paymentStatus: true,
+              reinstatedAt: true,
             },
           },
         },
@@ -163,7 +165,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
           ['confirmed', 'completed', 'pending'].includes(bStatus) &&
           // If paymentStatus is available, exclude failed/cancelled/timeout payments.
           // If undefined (legacy callers), default to included for backward compat.
-          (pStatus === undefined || ['paid', 'pending'].includes(pStatus))
+          (pStatus === undefined || ['paid', 'pending'].includes(pStatus) || booking.reinstatedAt != null)
         ) {
           try {
             let seats: string[] = [];
@@ -187,7 +189,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
         const pStatus = booking.paymentStatus?.toLowerCase();
         if (
           ['confirmed', 'completed', 'pending'].includes(bStatus) &&
-          (pStatus === undefined || ['paid', 'pending'].includes(pStatus))
+          (pStatus === undefined || ['paid', 'pending'].includes(pStatus) || booking.reinstatedAt != null)
         ) {
           try {
             const rSeats = booking.returnSeats || booking.seats;
