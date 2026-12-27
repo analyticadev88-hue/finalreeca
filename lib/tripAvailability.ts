@@ -20,6 +20,8 @@ export interface TripInput {
     seats: string;
     bookingStatus: string;
     paymentStatus?: string;
+    nullifiedAt?: Date | string | null;
+    reinstatedAt?: Date | string | null;
   }>;
   returnBookings: Array<{
     id?: string;
@@ -27,6 +29,8 @@ export interface TripInput {
     returnSeats?: string | null;
     bookingStatus: string;
     paymentStatus?: string;
+    nullifiedAt?: Date | string | null;
+    reinstatedAt?: Date | string | null;
   }>;
   [key: string]: any;
 }
@@ -90,6 +94,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
               seats: true,
               bookingStatus: true,
               paymentStatus: true,
+              nullifiedAt: true,
               reinstatedAt: true,
             },
           },
@@ -100,6 +105,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
               returnSeats: true,
               bookingStatus: true,
               paymentStatus: true,
+              nullifiedAt: true,
               reinstatedAt: true,
             },
           },
@@ -162,6 +168,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
         const bStatus = booking.bookingStatus?.toLowerCase();
         const pStatus = booking.paymentStatus?.toLowerCase();
         if (
+          booking.nullifiedAt == null &&
           ['confirmed', 'completed', 'pending'].includes(bStatus) &&
           // If paymentStatus is available, exclude failed/cancelled/timeout payments.
           // If undefined (legacy callers), default to included for backward compat.
@@ -188,6 +195,7 @@ export async function enrichTripsWithAvailability<T extends TripInput>(
         const bStatus = booking.bookingStatus?.toLowerCase();
         const pStatus = booking.paymentStatus?.toLowerCase();
         if (
+          booking.nullifiedAt == null &&
           ['confirmed', 'completed', 'pending'].includes(bStatus) &&
           (pStatus === undefined || ['paid', 'pending'].includes(pStatus) || booking.reinstatedAt != null)
         ) {

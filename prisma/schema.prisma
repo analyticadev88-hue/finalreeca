@@ -92,6 +92,7 @@ model Booking {
   addons                Json?
 
   passengers Passenger[]
+  paymentAudits PaymentAudit[]
 
   agentId String? // nullable for normal bookings
   agent   Agent?  @relation(fields: [agentId], references: [id])
@@ -101,6 +102,25 @@ model Booking {
 
   // Optional back-relation for voucher authorization (one-to-one)
   voucherAuthorization VoucherAuthorization?
+}
+
+model PaymentAudit {
+  id             String   @id @default(uuid())
+  bookingId      String
+  booking        Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  action         String
+  result         String
+  reason         String?
+  gatewayStatus  String?
+  transactionId  String?
+  retryable      Boolean?
+  expectedAmount Float?
+  actorId        String?
+  actorName      String?
+  actorEmail     String?
+  createdAt      DateTime @default(now())
+
+  @@index([bookingId, createdAt])
 }
 
 model Passenger {

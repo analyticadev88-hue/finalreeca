@@ -134,7 +134,7 @@ export async function GET(req: NextRequest) {
         totalAmount: booking.totalPrice,
         paymentMethod: booking.paymentMode,
         paymentStatus: booking.paymentStatus,
-        bookingStatus: booking.bookingStatus,
+        bookingStatus: booking.nullifiedAt ? 'nullified' : booking.bookingStatus,
         nullifiedAt: booking.nullifiedAt,
         specialRequests: '',
         addons: normalizeAddons(booking.addons),

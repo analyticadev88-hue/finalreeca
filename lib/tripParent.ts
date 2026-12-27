@@ -171,6 +171,7 @@ export async function findSeatConflicts(
       tripId: { in: tripGroupIds },
       seatNumber: { in: seatNumbers },
       booking: {
+        nullifiedAt: null,
         bookingStatus: { notIn: ['cancelled', 'nullified'] },
         OR: [
           { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },

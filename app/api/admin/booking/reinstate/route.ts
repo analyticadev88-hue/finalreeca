@@ -127,7 +127,11 @@ export async function POST(request: NextRequest) {
       });
       if (!booking) return { kind: 'not_found' as const };
       const priorStatus = booking.bookingStatus.toLowerCase();
-      if (priorStatus !== 'cancelled' && priorStatus !== 'nullified') {
+      if (
+        priorStatus !== 'cancelled' &&
+        priorStatus !== 'nullified' &&
+        booking.nullifiedAt === null
+      ) {
         return { kind: 'not_reinstatable' as const };
       }
 
@@ -218,9 +222,13 @@ export async function POST(request: NextRequest) {
       }
       const currentBooking = await tx.booking.findUnique({
         where: { id: booking.id },
-        select: { bookingStatus: true },
+        select: { bookingStatus: true, nullifiedAt: true },
       });
-      if (!currentBooking || currentBooking.bookingStatus.toLowerCase() !== priorStatus) {
+      if (
+        !currentBooking ||
+        currentBooking.bookingStatus.toLowerCase() !== priorStatus ||
+        currentBooking.nullifiedAt?.getTime() !== booking.nullifiedAt?.getTime()
+      ) {
         return { kind: 'booking_changed' as const };
       }
 
@@ -247,6 +255,7 @@ export async function POST(request: NextRequest) {
               tripId: { in: tripIds },
               bookingId: { not: booking.id },
               booking: {
+                nullifiedAt: null,
                 bookingStatus: { notIn: ['cancelled', 'nullified'] },
                 OR: [
                   { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },

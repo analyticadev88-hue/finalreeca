@@ -51,10 +51,10 @@ export async function POST(request: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       const initialBooking = await tx.booking.findUnique({
         where: { id: bookingId },
-        select: { id: true, tripId: true, returnTripId: true, bookingStatus: true },
+        select: { id: true, tripId: true, returnTripId: true, bookingStatus: true, nullifiedAt: true },
       });
       if (!initialBooking) throw new Error('BOOKING_NOT_FOUND');
-      if (initialBooking.bookingStatus.toLowerCase() === 'nullified') {
+      if (initialBooking.nullifiedAt || initialBooking.bookingStatus.toLowerCase() === 'nullified') {
         throw new Error('BOOKING_ALREADY_NULLIFIED');
       }
 
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
         include: { passengers: true },
       });
       if (!booking) throw new Error('BOOKING_NOT_FOUND');
-      if (booking.bookingStatus.toLowerCase() === 'nullified') {
+      if (booking.nullifiedAt || booking.bookingStatus.toLowerCase() === 'nullified') {
         throw new Error('BOOKING_ALREADY_NULLIFIED');
       }
       if (booking.bookingStatus.toLowerCase() !== initialBooking.bookingStatus.toLowerCase()) {

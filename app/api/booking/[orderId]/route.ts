@@ -160,7 +160,7 @@ export async function GET(request: Request, context: { params: Promise<{ orderId
       totalAmount: booking.totalPrice,
       paymentMethod: booking.paymentMode || "Credit Card",
       paymentStatus: booking.paymentStatus,
-      bookingStatus: booking.bookingStatus,
+      bookingStatus: booking.nullifiedAt ? 'nullified' : booking.bookingStatus,
       contactDetails: {
         name: booking.userName,
         email: booking.userEmail,
@@ -203,8 +203,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
     const { contactDetails, emergencyContact, passengers, paymentStatus, paymentMethod } = data;
 
     // Update the booking details
-    await prisma.booking.update({
-      where: { orderId },
+    const updateResult = await prisma.booking.updateMany({
+      where: { orderId, nullifiedAt: null },
       data: {
         userName: contactDetails?.name,
         userEmail: contactDetails?.email,
@@ -218,6 +218,19 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
         ...(paymentStatus?.toLowerCase() === 'cancelled' ? { bookingStatus: 'Cancelled' } : {})
       },
     });
+    if (updateResult.count === 0) {
+      const existingBooking = await prisma.booking.findUnique({
+        where: { orderId },
+        select: { id: true },
+      });
+      if (!existingBooking) {
+        return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { success: false, error: "Reinstate this booking before editing it." },
+        { status: 409 }
+      );
+    }
 
     // Update passengers if provided
     if (passengers && Array.isArray(passengers)) {
@@ -359,6 +372,7 @@ async function syncTripOccupancy(tripId: string) {
       // 'confirmed' alone used to drop pending/completed passengers here and
       // silently free their seats back into the pool.
       booking: {
+        nullifiedAt: null,
         bookingStatus: { notIn: ['cancelled', 'nullified'] },
         OR: [
           { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },

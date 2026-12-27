@@ -85,6 +85,33 @@ interface Booking {
 
 type BookingHistoryTab = "all" | "active" | "cancelled" | "nullified";
 
+type PaymentActivity = {
+  id: string;
+  action: string;
+  result: string;
+  reason: string | null;
+  gatewayStatus: string | null;
+  transactionId: string | null;
+  retryable: boolean | null;
+  expectedAmount: number | null;
+  actorId: string | null;
+  actorName: string | null;
+  actorEmail: string | null;
+  createdAt: Date | string;
+};
+
+type PaymentCheckResult = {
+  orderId: string;
+  status: string;
+  reason: string;
+  gatewayStatus?: string;
+  transactionId?: string;
+  retryable?: boolean;
+  actorName?: string;
+  actorEmail?: string | null;
+  expectedAmount?: number;
+};
+
 export default function BookingsManagement() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedBookingIds, setSelectedBookingIds] = useState<string[]>([]);
@@ -123,6 +150,12 @@ export default function BookingsManagement() {
   const [showAmendModal, setShowAmendModal] = useState(false);
   const [markPaidLoading, setMarkPaidLoading] = useState(false);
   const [reconcileLoading, setReconcileLoading] = useState(false);
+  const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [paymentDialogOrderId, setPaymentDialogOrderId] = useState("");
+  const [paymentDialogLoading, setPaymentDialogLoading] = useState(false);
+  const [paymentDialogError, setPaymentDialogError] = useState<string | null>(null);
+  const [paymentCheckResult, setPaymentCheckResult] = useState<PaymentCheckResult | null>(null);
+  const [paymentAudit, setPaymentAudit] = useState<PaymentActivity[]>([]);
   const [nullifyLoading, setNullifyLoading] = useState(false);
   const [reinstateLoading, setReinstateLoading] = useState(false);
   const [reinstateConflict, setReinstateConflict] = useState<{
@@ -234,6 +267,37 @@ export default function BookingsManagement() {
     }
   };
 
+  const loadPaymentAudit = async (orderId: string) => {
+    setPaymentDialogLoading(true);
+    setPaymentDialogError(null);
+    try {
+      const response = await fetch(
+        `/api/admin/booking/payment-audit?orderId=${encodeURIComponent(orderId)}`,
+        { credentials: "include" }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Failed to load payment activity");
+      setPaymentAudit(data.audit);
+    } catch (error) {
+      setPaymentDialogError(error instanceof Error ? error.message : "Failed to load payment activity");
+    } finally {
+      setPaymentDialogLoading(false);
+    }
+  };
+
+  const openPaymentActivity = (
+    orderId: string,
+    checkResult: PaymentCheckResult | null = null,
+    errorMessage: string | null = null
+  ) => {
+    setPaymentDialogOrderId(orderId);
+    setPaymentCheckResult(checkResult);
+    setPaymentAudit([]);
+    setPaymentDialogError(errorMessage);
+    setPaymentDialogOpen(true);
+    if (!errorMessage) void loadPaymentAudit(orderId);
+  };
+
   const reconcileCyberSourcePayments = async (orderId?: string) => {
     setReconcileLoading(true);
     try {
@@ -247,6 +311,26 @@ export default function BookingsManagement() {
       if (!response.ok) throw new Error(data.error || "CyberSource reconciliation failed");
 
       await fetchBookings();
+      if (orderId) {
+        const result = data.results?.[0] as PaymentCheckResult | undefined;
+        if (result?.status === "paid") {
+          setSelectedBooking((previous) =>
+            previous?.bookingRef === orderId
+              ? { ...previous, paymentStatus: "paid", bookingStatus: "confirmed" }
+              : previous
+          );
+        }
+        openPaymentActivity(
+          orderId,
+          result || {
+            orderId,
+            status: "not_applicable",
+            reason: "The server returned no CyberSource result.",
+          }
+        );
+        return;
+      }
+
       setModalType(data.paid > 0 ? "success" : "error");
       const resultDetail = Array.isArray(data.results) && data.results[0]?.reason
         ? ` ${data.results[0].reason}.`
@@ -256,8 +340,17 @@ export default function BookingsManagement() {
         `${data.paid} paid, ${data.pending} pending, ${data.failed} rejected.${resultDetail}`
       );
     } catch (error) {
-      setModalType("error");
-      setModalMessage(error instanceof Error ? error.message : "CyberSource reconciliation failed");
+      const message = error instanceof Error ? error.message : "CyberSource reconciliation failed";
+      if (orderId) {
+        openPaymentActivity(orderId, {
+          orderId,
+          status: "error",
+          reason: message,
+        }, message);
+      } else {
+        setModalType("error");
+        setModalMessage(message);
+      }
     } finally {
       setReconcileLoading(false);
     }
@@ -483,16 +576,29 @@ export default function BookingsManagement() {
       const response = await fetch(`/api/booking/${booking.bookingRef}/update-payment-status`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ paymentStatus: "Paid" }),
       });
-      if (!response.ok) throw new Error("Failed to update payment status");
-      // Optionally get updated booking from response
       const data = await response.json();
-      // Update both paymentStatus and bookingStatus in state
+      if (!response.ok) throw new Error(data.error || "Failed to update payment status");
+
       handleUpdateBookingStatus(booking.id, "Confirmed", "Paid");
-      alert("Payment status updated to PAID.");
+      await fetchBookings();
+      openPaymentActivity(booking.bookingRef, {
+        orderId: booking.bookingRef,
+        status: "paid",
+        reason: data.audit.reason,
+        actorName: data.audit.actorName,
+        actorEmail: data.audit.actorEmail,
+        expectedAmount: booking.totalAmount,
+      });
     } catch (error) {
-      alert("Failed to update payment status.");
+      const message = error instanceof Error ? error.message : "Failed to update payment status.";
+      openPaymentActivity(booking.bookingRef, {
+        orderId: booking.bookingRef,
+        status: "error",
+        reason: message,
+      }, message);
     } finally {
       setMarkPaidLoading(false);
     }
@@ -1688,7 +1794,8 @@ export default function BookingsManagement() {
                   <div className="flex items-center gap-2">
                     <span style={{ color: colors.accent }}>Payment Status:</span>
                     <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.paymentStatus}</span>
-                    {selectedBooking.paymentStatus?.toLowerCase() !== 'paid' && (
+                    {selectedBooking.paymentMethod?.toLowerCase().includes('cyber') &&
+                      selectedBooking.paymentStatus?.toLowerCase() !== 'paid' && (
                       <>
                         <Button
                           size="sm"
@@ -1710,6 +1817,14 @@ export default function BookingsManagement() {
                         </Button>
                       </>
                     )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="ml-1 text-xs h-7 px-3"
+                      onClick={() => openPaymentActivity(selectedBooking.bookingRef)}
+                    >
+                      Payment History
+                    </Button>
                   </div>
                   <div><span style={{ color: colors.accent }}>Amount:</span> <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.totalAmount?.toFixed ? selectedBooking.totalAmount.toFixed(2) : selectedBooking.totalAmount} BWP</span></div>
                   <div>
@@ -2350,6 +2465,100 @@ export default function BookingsManagement() {
                 </DialogContent>
               </Dialog>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={paymentDialogOpen} onOpenChange={setPaymentDialogOpen}>
+        <DialogContent className="max-w-[95vw] sm:max-w-xl max-h-[85vh] overflow-y-auto" style={{ backgroundColor: colors.light }}>
+          <DialogHeader>
+            <DialogTitle style={{ color: colors.primary }}>Payment activity — {paymentDialogOrderId}</DialogTitle>
+            <DialogDescription>
+              CyberSource check results and recorded administrator payment actions.
+            </DialogDescription>
+          </DialogHeader>
+
+          {paymentCheckResult && (
+            <section className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm space-y-2">
+              <div className="flex flex-wrap justify-between gap-2">
+                <span className="font-semibold">Latest result</span>
+                <Badge>{paymentCheckResult.status.replace(/_/g, " ").toUpperCase()}</Badge>
+              </div>
+              {paymentCheckResult.gatewayStatus && (
+                <p><span className="font-medium">CyberSource status:</span> {paymentCheckResult.gatewayStatus}</p>
+              )}
+              {paymentCheckResult.transactionId && (
+                <p className="break-all"><span className="font-medium">Transaction ID:</span> {paymentCheckResult.transactionId}</p>
+              )}
+              {paymentCheckResult.expectedAmount !== undefined && (
+                <p><span className="font-medium">Expected amount:</span> {paymentCheckResult.expectedAmount.toFixed(2)} BWP</p>
+              )}
+              <p><span className="font-medium">Reason:</span> {paymentCheckResult.reason}</p>
+              {paymentCheckResult.retryable !== undefined && (
+                <p><span className="font-medium">Can retry:</span> {paymentCheckResult.retryable ? "Yes" : "No"}</p>
+              )}
+              {(paymentCheckResult.actorName || paymentCheckResult.actorEmail) && (
+                <p>
+                  <span className="font-medium">Checked / updated by:</span>{" "}
+                  {paymentCheckResult.actorName || paymentCheckResult.actorEmail}
+                  {paymentCheckResult.actorName && paymentCheckResult.actorEmail
+                    ? ` (${paymentCheckResult.actorEmail})`
+                    : ""}
+                </p>
+              )}
+            </section>
+          )}
+
+          {paymentDialogError && (
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              {paymentDialogError}
+            </p>
+          )}
+
+          <section className="space-y-2">
+            <h3 className="font-semibold text-sm" style={{ color: colors.dark }}>Recent payment activity</h3>
+            {paymentDialogLoading ? (
+              <p className="text-sm text-gray-600">Loading payment activity…</p>
+            ) : paymentAudit.length === 0 ? (
+              <p className="rounded-md bg-gray-50 p-3 text-sm text-gray-600">
+                No recorded checks or manual payment updates. Activity from before audit logging was enabled is not available.
+              </p>
+            ) : (
+              <ol className="space-y-2">
+                {paymentAudit.map((entry) => (
+                  <li key={entry.id} className="rounded-md border border-gray-200 p-3 text-xs sm:text-sm">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-semibold">
+                        {entry.action === "manual_mark_paid" ? "Manually marked paid" : "CyberSource check"}
+                      </span>
+                      <Badge>{entry.result.replace(/_/g, " ").toUpperCase()}</Badge>
+                    </div>
+                    <p className="mt-1">
+                      <span className="font-medium">By:</span>{" "}
+                      {entry.actorName || entry.actorEmail || entry.actorId || "Unknown administrator"}
+                      {entry.actorName && entry.actorEmail ? ` (${entry.actorEmail})` : ""}
+                    </p>
+                    <p><span className="font-medium">When:</span> {formatBookingTimestamp(entry.createdAt)}</p>
+                    {entry.gatewayStatus && <p><span className="font-medium">CyberSource:</span> {entry.gatewayStatus}</p>}
+                    {entry.transactionId && <p className="break-all"><span className="font-medium">Transaction:</span> {entry.transactionId}</p>}
+                    {entry.expectedAmount !== null && (
+                      <p><span className="font-medium">Expected:</span> {entry.expectedAmount.toFixed(2)} BWP</p>
+                    )}
+                    {entry.retryable !== null && <p><span className="font-medium">Can retry:</span> {entry.retryable ? "Yes" : "No"}</p>}
+                    {entry.reason && <p><span className="font-medium">Reason:</span> {entry.reason}</p>}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          <DialogFooter>
+            <Button
+              onClick={() => setPaymentDialogOpen(false)}
+              style={{ backgroundColor: colors.primary, color: colors.light }}
+            >
+              Close
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

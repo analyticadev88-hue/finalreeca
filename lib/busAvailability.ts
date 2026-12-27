@@ -75,6 +75,7 @@ export async function getBusAvailabilityForTrips(
     where: {
       tripId: { in: groupTripIds },
       booking: {
+        nullifiedAt: null,
         bookingStatus: { notIn: ['cancelled', 'nullified'] },
         OR: [
           { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },
