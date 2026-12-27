@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2, Armchair, Info, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -59,18 +59,25 @@ export function AdminSeatPicker({
 }: AdminSeatPickerProps) {
   const [loading, setLoading] = useState(false);
   const [occupiedDetails, setOccupiedDetails] = useState({
+    manual: [] as string[],
     booked: [] as string[],
     reserved: [] as string[],
     tempLocked: [] as string[]
   });
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchAvailability() {
       if (!isOpen || !tripId) return;
 
       setLoading(true);
+      setAvailabilityError(null);
       try {
         const res = await fetch(`/api/trips/${tripId}/bookings`);
+        if (!res.ok) {
+          const data = await res.json();
+          throw new Error(data.error || "Failed to load seat availability");
+        }
         const data = await res.json();
 
         if (data && data.trip) {
@@ -83,11 +90,24 @@ export function AdminSeatPicker({
             ? data.trip.tempLockedSeats.split(',').map((s: string) => normalizeSeat(s.trim()))
             : [];
           const reserved = (data.reservedSeatNumbers || []).map((s: string) => normalizeSeat(String(s)));
+          let manual: string[] = [];
+          if (data.trip.occupiedSeats) {
+            try {
+              const occupied: unknown = JSON.parse(data.trip.occupiedSeats);
+              manual = Array.isArray(occupied) ? occupied.map((seat) => normalizeSeat(String(seat))) : [];
+            } catch {
+              throw new Error("Seat inventory data is invalid. Refresh and try again.");
+            }
+          }
 
-          setOccupiedDetails({ booked, reserved, tempLocked });
+          setOccupiedDetails({ manual, booked, reserved, tempLocked });
+        } else {
+          throw new Error("Seat availability could not be loaded.");
         }
       } catch (err) {
         console.error("Failed to fetch seat availability:", err);
+        setAvailabilityError(err instanceof Error ? err.message : "Failed to load seat availability");
+        setOccupiedDetails({ manual: [], booked: [], reserved: [], tempLocked: [] });
       } finally {
         setLoading(false);
       }
@@ -100,6 +120,7 @@ export function AdminSeatPicker({
 
   const unavailable = useMemo(() => {
     return new Set([
+      ...occupiedDetails.manual,
       ...occupiedDetails.booked,
       ...occupiedDetails.reserved,
       ...occupiedDetails.tempLocked,
@@ -187,12 +208,19 @@ export function AdminSeatPicker({
             Change Seat Assignment
             <Button variant="ghost" size="sm" onClick={onClose}><X className="w-4 h-4" /></Button>
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            Choose an available seat for this passenger. Current and unavailable seats are shown.
+          </DialogDescription>
         </DialogHeader>
 
         {loading ? (
           <div className="py-20 flex flex-col items-center justify-center">
             <Loader2 className="w-8 h-8 animate-spin text-teal-600 mb-2" />
             <p className="text-sm text-gray-500">Checking availability...</p>
+          </div>
+        ) : availabilityError ? (
+          <div role="alert" className="my-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {availabilityError}
           </div>
         ) : (
           <div className="space-y-6 py-4">

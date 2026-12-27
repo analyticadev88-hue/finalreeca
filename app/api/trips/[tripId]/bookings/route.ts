@@ -26,40 +26,51 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       ? await prisma.trip.findUnique({ where: { id: seatSourceId } })
       : trip;
 
-    // Fetch bookings on this trip AND the seat source trip
-    const relevantTripIds = [tripId];
-    if (seatSourceId !== tripId) {
-      relevantTripIds.push(seatSourceId);
-    }
+    // The seat source, its direct segments, and a requested segment all share
+    // the same seat inventory.
+    const childTrips = await prisma.trip.findMany({
+      where: {
+        parentTripId: seatSourceId,
+      },
+      select: { id: true },
+    });
+    const relevantTripIds = Array.from(new Set([
+      tripId,
+      seatSourceId,
+      ...childTrips.map((child) => child.id),
+    ]));
 
-    const bookings = await prisma.booking.findMany({
+    const passengers = await prisma.passenger.findMany({
       where: {
         tripId: { in: relevantTripIds },
-        // Case-insensitive: match confirmed, completed, pending
-        OR: [
-          { bookingStatus: { equals: 'confirmed', mode: 'insensitive' } },
-          { bookingStatus: { equals: 'completed', mode: 'insensitive' } },
-          { bookingStatus: { equals: 'pending', mode: 'insensitive' } },
-        ],
-        paymentStatus: { in: ['paid', 'pending', 'Paid', 'Pending'] },
+        booking: {
+          nullifiedAt: null,
+          bookingStatus: { in: ['confirmed', 'Confirmed', 'completed', 'Completed', 'pending', 'Pending'] },
+          OR: [
+            { paymentStatus: { in: ['paid', 'Paid', 'pending', 'Pending'] } },
+            { reinstatedAt: { not: null } },
+          ],
+        },
       },
       select: {
+        bookingId: true,
         id: true,
-        seats: true,
-        seatCount: true,
-        bookingStatus: true,
-        paymentStatus: true,
-        createdAt: true,
-        agent: { select: { id: true, name: true, email: true } },
-        passengers: true,
-      },
-      orderBy: {
-        createdAt: 'desc',
+        tripId: true,
+        seatNumber: true,
       },
     });
+    const bookingsById = new Map<string, { id: string; passengers: typeof passengers }>();
+    for (const passenger of passengers) {
+      const booking = bookingsById.get(passenger.bookingId) || {
+        id: passenger.bookingId,
+        passengers: [],
+      };
+      booking.passengers.push(passenger);
+      bookingsById.set(passenger.bookingId, booking);
+    }
+    const bookings = Array.from(bookingsById.values());
 
-    console.log(`Found ${bookings.length} bookings for trip ID: ${tripId} (including parent)`);
-    console.log(`Trip details: ${JSON.stringify(trip)}`);
+    console.log(`Found ${passengers.length} active passenger seats for trip ID: ${tripId} (including shared segments)`);
 
     // Fetch reserved seats from seat source trip
     const reservations = await prisma.seatReservation.findMany({
@@ -68,7 +79,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const reservedSeatNumbers = reservations.map(r => r.seatNumber);
 
     const tempLockedSeats = seatSource?.tempLockedSeats ? seatSource.tempLockedSeats.split(',').filter(Boolean) : [];
-    const totalBookedSeats = bookings.reduce((total, booking) => total + booking.seatCount, 0);
+    const totalBookedSeats = passengers.length;
 
     return NextResponse.json({
       bookings,

@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { Prisma } from "@prisma/client";
 
 /**
  * For segment trips (child trips linked to a parent), seat inventory lives on the parent.
@@ -114,7 +115,7 @@ export async function findCorridorParentTripId(
 // Seat conflict enforcement (whole-trip locking on the shared seat source)
 // ---------------------------------------------------------------------------
 
-type Tx = any; // Prisma transaction client or the base client
+type Tx = Prisma.TransactionClient;
 
 function parseSeats(json: string | null): string[] {
   if (!json) return [];
@@ -148,7 +149,7 @@ export async function findSeatConflicts(
   tx: Tx,
   tripId: string,
   seatNumbers: string[],
-  opts: { excludeReservedBy?: string } = {}
+  opts: { excludeReservedBy?: string; excludeBookingId?: string } = {}
 ): Promise<SeatConflict[]> {
   if (!seatNumbers.length) return [];
   const trip = await tx.trip.findUnique({
@@ -165,16 +166,50 @@ export async function findSeatConflicts(
   const tripGroupIds = [seatSourceId, ...children.map((c: any) => c.id)];
 
   const conflicts = new Map<string, SeatConflict>();
+  const seatSource = await tx.trip.findUnique({
+    where: { id: seatSourceId },
+    select: { occupiedSeats: true, tempLockedSeats: true },
+  });
+  if (!seatSource) throw new Error(`Seat source trip ${seatSourceId} not found`);
+
+  const existingSeats = opts.excludeBookingId
+    ? await tx.passenger.findMany({
+        where: { bookingId: opts.excludeBookingId, tripId: { in: tripGroupIds } },
+        select: { seatNumber: true },
+      })
+    : [];
+  const seatsOwnedByExcludedBooking = new Set(existingSeats.map((passenger) => passenger.seatNumber));
+  let occupiedSeats: unknown = [];
+  if (seatSource.occupiedSeats) {
+    try {
+      occupiedSeats = JSON.parse(seatSource.occupiedSeats);
+    } catch {
+      throw new Error(`Seat inventory for trip ${seatSourceId} is invalid`);
+    }
+  }
+  const unavailableBySource = new Set([
+    ...(Array.isArray(occupiedSeats) ? occupiedSeats.map(String) : []),
+    ...(seatSource.tempLockedSeats
+      ? seatSource.tempLockedSeats.split(',').map((seat) => seat.trim()).filter(Boolean)
+      : []),
+  ]);
+  for (const seat of seatsOwnedByExcludedBooking) unavailableBySource.delete(seat);
+  for (const seatNumber of seatNumbers) {
+    if (unavailableBySource.has(seatNumber)) {
+      conflicts.set(seatNumber, { seatNumber, source: 'passenger' });
+    }
+  }
 
   const passengers = await tx.passenger.findMany({
     where: {
       tripId: { in: tripGroupIds },
       seatNumber: { in: seatNumbers },
+      ...(opts.excludeBookingId ? { bookingId: { not: opts.excludeBookingId } } : {}),
       booking: {
         nullifiedAt: null,
-        bookingStatus: { notIn: ['cancelled', 'nullified'] },
+        bookingStatus: { notIn: ['cancelled', 'Cancelled', 'nullified', 'Nullified'] },
         OR: [
-          { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },
+          { paymentStatus: { notIn: ['cancelled', 'Cancelled', 'failed', 'Failed', 'refunded', 'Refunded'] } },
           { reinstatedAt: { not: null } },
         ],
       },
@@ -209,7 +244,7 @@ export async function assertSeatsFree(
   tx: Tx,
   tripId: string,
   seatNumbers: string[],
-  opts: { excludeReservedBy?: string } = {}
+  opts: { excludeReservedBy?: string; excludeBookingId?: string } = {}
 ): Promise<void> {
   if (!seatNumbers.length) return;
   const trip = await tx.trip.findUnique({

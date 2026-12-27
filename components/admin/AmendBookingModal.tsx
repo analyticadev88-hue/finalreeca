@@ -38,6 +38,8 @@ interface AmendBookingModalProps {
 
 export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: AmendBookingModalProps) {
   const [loading, setLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [resultDialog, setResultDialog] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [formData, setFormData] = useState<any>({
     contactDetails: {
       name: "",
@@ -61,31 +63,47 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
   useEffect(() => {
     async function fetchFullDetails() {
       if (!booking?.bookingRef) return;
-      
-      // If we already have passengers/passengerList as an array, we might not need to fetch
-      if (Array.isArray(booking.passengerList) && booking.passengerList.length > 0) {
+
+      if (
+        Array.isArray(booking.passengerList) &&
+        booking.passengerList.length > 0 &&
+        booking.passengerList.every((passenger: Passenger) => Boolean(passenger.id))
+      ) {
         setFullBooking(booking);
         return;
       }
 
+      setDetailsError(null);
       setLoading(true);
       try {
         const response = await fetch(`/api/booking/${booking.bookingRef}`);
-        const data = await response.json();
-        if (data && !data.error) {
-          setFullBooking(data);
-        } else {
-          setFullBooking(booking);
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || "Could not load passenger details");
         }
+        const data = await response.json();
+        const passengers = Array.isArray(data.passengers)
+          ? data.passengers
+          : Array.isArray(data.passengerList)
+            ? data.passengerList
+            : [];
+        if (passengers.some((passenger: Passenger) => !passenger.id)) {
+          throw new Error("Passenger records are missing IDs. Reload the booking before amending it.");
+        }
+        setFullBooking(data);
       } catch (err) {
         console.error("Failed to fetch full booking details:", err);
-        setFullBooking(booking);
+        const message = err instanceof Error ? err.message : "Could not load passenger details";
+        setDetailsError(message);
+        setResultDialog({ type: 'error', message });
       } finally {
         setLoading(false);
       }
     }
 
     if (isOpen && booking) {
+      setDetailsError(null);
+      setResultDialog(null);
       fetchFullDetails();
     } else {
       setFullBooking(null);
@@ -140,19 +158,20 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
       const response = await fetch(`/api/booking/${booking.bookingRef}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(formData),
       });
 
       const result = await response.json();
-      if (result.success) {
-        toast.success("Booking updated successfully");
-        onSuccess();
-        onClose();
-      } else {
-        toast.error(result.error || "Failed to update booking");
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to update booking");
       }
+      setResultDialog({ type: 'success', message: "Booking amendments were saved successfully." });
+      onSuccess();
+      onClose();
     } catch (error) {
-      toast.error("An error occurred while updating the booking");
+      const message = error instanceof Error ? error.message : "An error occurred while updating the booking.";
+      setResultDialog({ type: 'error', message });
     } finally {
       setLoading(false);
     }
@@ -161,6 +180,7 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
   if (!booking) return null;
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl max-h-[95vh] overflow-y-auto p-0">
         <DialogHeader className="p-6 bg-teal-700 text-white shrink-0">
@@ -173,6 +193,16 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
         </DialogHeader>
 
         <div className="p-6 space-y-8">
+          {detailsError && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              {detailsError}
+            </div>
+          )}
+          {loading && !fullBooking && (
+            <div className="flex items-center gap-2 text-sm text-gray-600">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading passenger details…
+            </div>
+          )}
           {/* Main Contact Section */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-teal-800 font-bold uppercase text-xs tracking-wider">
@@ -417,7 +447,7 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
           <Button variant="outline" onClick={onClose} disabled={loading} className="h-11">
             <X className="w-4 h-4 mr-2" /> Cancel
           </Button>
-          <Button onClick={handleSubmit} disabled={loading} className="bg-teal-600 hover:bg-teal-700 h-11 px-8 font-bold">
+          <Button onClick={handleSubmit} disabled={loading || Boolean(detailsError) || !fullBooking} className="bg-teal-600 hover:bg-teal-700 h-11 px-8 font-bold">
             {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
             Apply Amendments
           </Button>
@@ -442,5 +472,24 @@ export function AmendBookingModal({ isOpen, onClose, booking, onSuccess }: Amend
         />
       )}
     </Dialog>
+    <Dialog open={Boolean(resultDialog)} onOpenChange={(open) => !open && setResultDialog(null)}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle className={resultDialog?.type === 'success' ? 'text-teal-700' : 'text-red-700'}>
+            {resultDialog?.type === 'success' ? 'Amendment saved' : 'Amendment not saved'}
+          </DialogTitle>
+          <DialogDescription>{resultDialog?.message}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            onClick={() => setResultDialog(null)}
+            className={resultDialog?.type === 'success' ? 'bg-teal-700 text-white' : 'bg-red-700 text-white'}
+          >
+            OK
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
