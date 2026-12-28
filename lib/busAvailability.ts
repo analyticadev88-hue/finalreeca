@@ -34,7 +34,8 @@ function parseSeats(json: string | null | undefined): string[] {
  * (all trips on the same bus share the same numbers).
  */
 export async function getBusAvailabilityForTrips(
-  trips: Array<{ id: string; parentTripId: string | null }>
+  trips: Array<{ id: string; parentTripId: string | null }>,
+  opts: { excludeBookingId?: string; excludeReservedBy?: string } = {}
 ): Promise<Map<string, BusAvailability>> {
   const result = new Map<string, BusAvailability>();
   if (trips.length === 0) return result;
@@ -68,17 +69,32 @@ export async function getBusAvailabilityForTrips(
   }
 
   const groupTripIds = Array.from(seatSourceOf.keys());
+  const excludedPassengers = opts.excludeBookingId
+    ? await prisma.passenger.findMany({
+        where: { bookingId: opts.excludeBookingId, tripId: { in: groupTripIds } },
+        select: { tripId: true, seatNumber: true },
+      })
+    : [];
+  const excludedSeatsBySource = new Map<string, Set<string>>();
+  for (const passenger of excludedPassengers) {
+    const sourceId = seatSourceOf.get(passenger.tripId);
+    if (!sourceId) continue;
+    const seats = excludedSeatsBySource.get(sourceId) || new Set<string>();
+    seats.add(String(passenger.seatNumber));
+    excludedSeatsBySource.set(sourceId, seats);
+  }
 
   // Every seat sold anywhere on the bus (same status semantics as
   // lib/tripParent.findSeatConflicts)
   const passengers = await prisma.passenger.findMany({
     where: {
       tripId: { in: groupTripIds },
+      ...(opts.excludeBookingId ? { bookingId: { not: opts.excludeBookingId } } : {}),
       booking: {
         nullifiedAt: null,
-        bookingStatus: { notIn: ['cancelled', 'nullified'] },
+        bookingStatus: { notIn: ['cancelled', 'Cancelled', 'nullified', 'Nullified'] },
         OR: [
-          { paymentStatus: { notIn: ['cancelled', 'failed', 'refunded'] } },
+          { paymentStatus: { notIn: ['cancelled', 'Cancelled', 'failed', 'Failed', 'refunded', 'Refunded'] } },
           { reinstatedAt: { not: null } },
         ],
       },
@@ -87,7 +103,11 @@ export async function getBusAvailabilityForTrips(
   });
 
   const reservations = await prisma.seatReservation.findMany({
-    where: { tripId: { in: seatSourceIds }, expiresAt: { gt: new Date() } },
+    where: {
+      tripId: { in: seatSourceIds },
+      expiresAt: { gt: new Date() },
+      ...(opts.excludeReservedBy ? { reservedBy: { not: opts.excludeReservedBy } } : {}),
+    },
     select: { tripId: true, seatNumber: true },
   });
 
@@ -97,7 +117,7 @@ export async function getBusAvailabilityForTrips(
     if (!src) continue;
 
     const unavailable = new Set<string>([
-      ...parseSeats(src.occupiedSeats),
+      ...parseSeats(src.occupiedSeats).filter((seat) => !excludedSeatsBySource.get(sourceId)?.has(seat)),
       ...(src.tempLockedSeats ? src.tempLockedSeats.split(',').map(s => s.trim()).filter(Boolean) : []),
       ...reservations.filter(r => r.tripId === sourceId).map(r => String(r.seatNumber)),
       ...passengers

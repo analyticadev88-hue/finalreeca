@@ -1,16 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-
-function parseSeats(seatsStr: string | null): string[] {
-  if (!seatsStr) return [];
-  try {
-    const parsed = JSON.parse(seatsStr);
-    if (Array.isArray(parsed)) return parsed;
-  } catch {
-    // fall through to comma-separated
-  }
-  return seatsStr.split(",").map((s) => s.trim()).filter(Boolean);
-}
+import { getBusAvailabilityForTrips } from "@/lib/busAvailability";
+import { verifyAdminAuth } from "@/lib/adminAuth";
 
 // Convert old seat format (e.g., "3C") to new numeric format (1-57)
 const convertOldSeatToNew = (oldSeatId: string): string | null => {
@@ -37,6 +28,11 @@ const convertOldSeatsToNew = (oldSeats: string[]): string[] => {
 };
 
 export async function GET(req: NextRequest) {
+  const auth = await verifyAdminAuth();
+  if (!auth.authorized) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const { searchParams } = new URL(req.url);
     const routeOrigin = searchParams.get("routeOrigin");
@@ -44,6 +40,8 @@ export async function GET(req: NextRequest) {
     const date = searchParams.get("date");
     const currentSeats = searchParams.get("currentSeats"); // comma-separated seat numbers
     const excludeTripId = searchParams.get("excludeTripId"); // current trip to exclude
+    const excludeBookingId = searchParams.get("excludeBookingId") || undefined;
+    const excludeReservedBy = searchParams.get("excludeReservedBy") || undefined;
 
     if (!routeOrigin || !routeDestination || !date) {
       return NextResponse.json(
@@ -52,32 +50,37 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const startDate = new Date(date + "T00:00:00.000Z");
-    const endDate = new Date(date + "T23:59:59.999Z");
+    const selectedDate = new Date(`${date}T00:00:00.000Z`);
+    if (Number.isNaN(selectedDate.getTime())) {
+      return NextResponse.json({ error: "date must be a valid YYYY-MM-DD date" }, { status: 400 });
+    }
+    const startDate = new Date(selectedDate.getTime() - 12 * 60 * 60 * 1000);
+    const endDate = new Date(selectedDate.getTime() + 36 * 60 * 60 * 1000);
 
     const trips = await prisma.trip.findMany({
       where: {
-        routeOrigin,
-        routeDestination,
+        routeOrigin: { equals: routeOrigin, mode: "insensitive" },
+        routeDestination: { equals: routeDestination, mode: "insensitive" },
         departureDate: { gte: startDate, lte: endDate },
+        hasDeparted: false,
+        isChartered: false,
         ...(excludeTripId ? { id: { not: excludeTripId } } : {}),
       },
       orderBy: { departureTime: "asc" },
     });
+    const availabilityByTrip = await getBusAvailabilityForTrips(trips, {
+      excludeBookingId,
+      excludeReservedBy,
+    });
 
     const requestedSeats = currentSeats
-      ? currentSeats.split(",").map((s) => s.trim()).filter(Boolean)
+      ? convertOldSeatsToNew(currentSeats.split(",").map((s) => s.trim()).filter(Boolean))
       : [];
 
     const tripsWithAvailability = trips.map((trip) => {
-      const occupied = convertOldSeatsToNew(parseSeats(trip.occupiedSeats));
-      const tempLocked = convertOldSeatsToNew(
-        trip.tempLockedSeats
-          ? trip.tempLockedSeats.split(",").map((s) => s.trim()).filter(Boolean)
-          : []
-      );
-      const blocked = Array.from(new Set([...occupied, ...tempLocked]));
-      const availableCount = Math.max(0, trip.totalSeats - blocked.length);
+      const availability = availabilityByTrip.get(trip.id);
+      const blocked = convertOldSeatsToNew(availability?.unavailableSeats || []);
+      const availableCount = availability?.availableSeats || 0;
 
       // Check if all currently selected seats are available on this trip
       const seatConflicts = requestedSeats.filter((seat) => blocked.includes(seat));
@@ -91,15 +94,16 @@ export async function GET(req: NextRequest) {
         departureDate: trip.departureDate.toISOString(),
         departureTime: trip.departureTime,
         serviceType: trip.serviceType,
-        totalSeats: trip.totalSeats,
+        totalSeats: availability?.totalSeats || trip.totalSeats,
         availableSeats: availableCount,
-        occupiedSeats: occupied,
-        tempLockedSeats: tempLocked,
+        occupiedSeats: blocked,
+        tempLockedSeats: [],
         fare: trip.fare,
         boardingPoint: trip.boardingPoint,
         droppingPoint: trip.droppingPoint,
         allSeatsAvailable,
         seatConflicts,
+        currentSeats: requestedSeats,
       };
     });
 

@@ -10,6 +10,7 @@ import { format } from "date-fns";
 import { Calendar as CalendarIcon, Loader2, MapPin, Users, Bus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { prefetchTripSearch } from "@/lib/tripSearchPrefetch";
+import { getSearchableBookingRoutes, type BookingRoute } from "@/lib/bookingRoutes";
 
 interface BookingFormProps {
   onSearch: (data: any) => void;
@@ -17,13 +18,7 @@ interface BookingFormProps {
   onHireBus?: () => void;
 }
 
-interface Route {
-  id: string;
-  name: string;
-  origin: string;
-  destination: string;
-  active: boolean;
-}
+type Route = BookingRoute;
 
 export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingFormProps) {
   const [fromLocation, setFromLocation] = useState("Gaborone");
@@ -169,63 +164,6 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
     });
   }, [fromLocation, toLocation, isReturnTrip, returnDate]);
 
-  // OR Tambo routes are suspended — keep them out of the search options even
-  // if they still exist in the routes table.
-  const isOrTamboRoute = (route: Route) =>
-    /or tambo/i.test(route.name) || /or tambo/i.test(route.origin) || /or tambo/i.test(route.destination);
-
-  const hiddenSearchRoutePairs = new Set([
-    'gaborone|kang',
-    'kang|gaborone',
-    'maun|ghanzi',
-    'ghanzi|maun',
-  ]);
-  const normalizeSearchCity = (city: string) => {
-    const normalized = city.trim().toLowerCase();
-    return normalized === 'gabs' ? 'gaborone' : normalized;
-  };
-  const isHiddenSearchRoute = (route: Route) =>
-    hiddenSearchRoutePairs.has(
-      `${normalizeSearchCity(route.origin)}|${normalizeSearchCity(route.destination)}`
-    );
-
-  // Default hardcoded routes (always available). OR Tambo routes intentionally
-  // excluded — the route is blocked.
-  const defaultRoutes: Route[] = [
-    { id: 'default-3', name: 'Gaborone to Rustenburg', origin: 'Gaborone', destination: 'Rustenburg', active: true },
-    { id: 'default-4', name: 'Rustenburg to Gaborone', origin: 'Rustenburg', destination: 'Gaborone', active: true },
-    { id: 'default-5', name: 'Gaborone to Maun', origin: 'Gaborone', destination: 'Maun', active: true },
-    { id: 'default-6', name: 'Maun to Gaborone', origin: 'Maun', destination: 'Gaborone', active: true },
-    // Corridor: northbound day (Gaborone → Maun bus)
-    { id: 'default-8', name: 'Gaborone to Ghanzi', origin: 'Gaborone', destination: 'Ghanzi', active: true },
-    { id: 'default-9', name: "Gaborone to D'Kar", origin: 'Gaborone', destination: "D'Kar", active: true },
-    { id: 'default-10', name: 'Gaborone to Sandfire', origin: 'Gaborone', destination: 'Sandfire', active: true },
-    { id: 'default-11', name: 'Gaborone to Sehithwa', origin: 'Gaborone', destination: 'Sehithwa', active: true },
-    { id: 'default-12', name: 'Gaborone to Toteng', origin: 'Gaborone', destination: 'Toteng', active: true },
-    { id: 'default-13', name: 'Kumakwane to Maun', origin: 'Kumakwane', destination: 'Maun', active: true },
-    { id: 'default-14', name: 'Thamaga to Maun', origin: 'Thamaga', destination: 'Maun', active: true },
-    { id: 'default-15', name: 'Moshupa to Maun', origin: 'Moshupa', destination: 'Maun', active: true },
-    { id: 'default-16', name: 'Kanye to Maun', origin: 'Kanye', destination: 'Maun', active: true },
-    { id: 'default-17', name: 'Jwaneng to Maun', origin: 'Jwaneng', destination: 'Maun', active: true },
-    { id: 'default-18', name: 'Kang to Maun', origin: 'Kang', destination: 'Maun', active: true },
-    { id: 'default-20', name: 'Kanye to Toteng', origin: 'Kanye', destination: 'Toteng', active: true },
-    { id: 'default-21', name: 'Jwaneng to Toteng', origin: 'Jwaneng', destination: 'Toteng', active: true },
-    // Corridor: southbound day (Maun → Gaborone bus)
-    { id: 'default-23', name: 'Maun to Kang', origin: 'Maun', destination: 'Kang', active: true },
-    { id: 'default-24', name: 'Maun to Jwaneng', origin: 'Maun', destination: 'Jwaneng', active: true },
-    { id: 'default-25', name: 'Maun to Kanye', origin: 'Maun', destination: 'Kanye', active: true },
-    { id: 'default-26', name: 'Maun to Moshupa', origin: 'Maun', destination: 'Moshupa', active: true },
-    { id: 'default-27', name: 'Maun to Thamaga', origin: 'Maun', destination: 'Thamaga', active: true },
-    { id: 'default-28', name: 'Maun to Kumakwane', origin: 'Maun', destination: 'Kumakwane', active: true },
-    { id: 'default-29', name: 'Toteng to Gaborone', origin: 'Toteng', destination: 'Gaborone', active: true },
-    { id: 'default-30', name: 'Sehithwa to Gaborone', origin: 'Sehithwa', destination: 'Gaborone', active: true },
-    { id: 'default-31', name: 'Sandfire to Gaborone', origin: 'Sandfire', destination: 'Gaborone', active: true },
-    { id: 'default-32', name: "D'Kar to Gaborone", origin: "D'Kar", destination: 'Gaborone', active: true },
-    { id: 'default-33', name: 'Ghanzi to Gaborone', origin: 'Ghanzi', destination: 'Gaborone', active: true },
-    { id: 'default-35', name: 'Toteng to Jwaneng', origin: 'Toteng', destination: 'Jwaneng', active: true },
-    { id: 'default-36', name: 'Toteng to Kanye', origin: 'Toteng', destination: 'Kanye', active: true },
-  ];
-
   // Fetch available routes on mount
   useEffect(() => {
     const fetchRoutes = async () => {
@@ -233,21 +171,15 @@ export default function BookingForm({ onSearch, agentInfo, onHireBus }: BookingF
         const response = await fetch('/api/admin/routes');
         if (response.ok) {
           const data = await response.json();
-          // Combine dynamic routes with defaults, removing duplicates and
-          // blocking OR Tambo (route suspended — must not be searchable)
-          const combinedRoutes = [...defaultRoutes, ...data];
-          const uniqueRoutes = combinedRoutes.filter((route, index, self) =>
-            index === self.findIndex(r => r.name.toLowerCase() === route.name.toLowerCase())
-          ).filter((route) => !isOrTamboRoute(route) && !isHiddenSearchRoute(route));
-          setRoutes(uniqueRoutes);
+          setRoutes(getSearchableBookingRoutes(data));
         } else {
           // Use only defaults if API fails
-          setRoutes(defaultRoutes.filter((route) => !isOrTamboRoute(route) && !isHiddenSearchRoute(route)));
+          setRoutes(getSearchableBookingRoutes());
         }
       } catch (error) {
         console.error('Failed to fetch routes:', error);
         // Keep default hardcoded routes as fallback
-        setRoutes(defaultRoutes.filter((route) => !isOrTamboRoute(route) && !isHiddenSearchRoute(route)));
+        setRoutes(getSearchableBookingRoutes());
       } finally {
         setLoadingRoutes(false);
       }

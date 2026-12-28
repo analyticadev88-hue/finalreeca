@@ -15,6 +15,7 @@ import { AmendBookingModal } from "@/components/admin/AmendBookingModal";
 import { RescheduleSeatPicker } from "@/components/admin/RescheduleSeatPicker";
 import { ADDON_CATALOG, normalizeAddons, hasMealAddon, type BookingAddonItem } from "@/lib/addons";
 import { formatBookingTimestamp } from "@/lib/formatBookingTimestamp";
+import { getBookingDestinationOptions, getSearchableBookingRoutes, type BookingRoute } from "@/lib/bookingRoutes";
 
 // Define color scheme
 const colors = {
@@ -26,6 +27,11 @@ const colors = {
   light: '#ffffff',         // White
   destructive: '#ef4444'    // Red
 };
+
+function parseRouteEndpoints(route: string): { origin: string; destination: string } {
+  const parts = route.split(/\s+to\s+|\s+→\s+|\s*->\s*|\s+-\s+/i);
+  return { origin: parts[0]?.trim() || '', destination: parts[1]?.trim() || '' };
+}
 
 interface Passenger {
   name: string;
@@ -43,6 +49,8 @@ interface Passenger {
 interface TripData {
   id?: string;
   route: string;
+  routeOrigin?: string;
+  routeDestination?: string;
   date: Date | string;
   time: string;
   bus: string;
@@ -64,6 +72,8 @@ interface Booking {
   returnPassengers?: number;
   totalPassengers?: number;
   route: string;
+  routeOrigin?: string;
+  routeDestination?: string;
   date: Date | string;
   time: string;
   bus: string;
@@ -83,7 +93,7 @@ interface Booking {
   addons?: BookingAddonItem[];
 }
 
-type BookingHistoryTab = "all" | "active" | "cancelled" | "nullified";
+type BookingHistoryTab = "all" | "active" | "pending" | "cancelled" | "nullified";
 
 type PaymentActivity = {
   id: string;
@@ -166,6 +176,8 @@ export default function BookingsManagement() {
   const [sendTicketLoading, setSendTicketLoading] = useState(false);
   const [downloadTicketLoading, setDownloadTicketLoading] = useState(false);
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
+  const [bookingRoutes, setBookingRoutes] = useState<BookingRoute[]>(() => getSearchableBookingRoutes());
+  const [routeOptionsError, setRouteOptionsError] = useState<string | null>(null);
   const [modalMessage, setModalMessage] = useState<string | null>(null);
   const [modalType, setModalType] = useState<'success' | 'error' | null>(null);
 
@@ -247,23 +259,20 @@ export default function BookingsManagement() {
     return `${yyyy}-${mm}-${dd}`;
   };
 
-  const getDestinationOptions = (origin: string): string[] => {
-    const normalized = origin.toLowerCase().trim();
-    if (normalized.includes("gaborone")) return ["OR Tambo Airport", "Rustenburg"];
-    if (normalized.includes("tambo") || normalized.includes("airport")) return ["Gaborone", "Rustenburg"];
-    if (normalized.includes("rustenburg")) return ["Gaborone", "OR Tambo Airport"];
-    return [];
-  };
+  const getDestinationOptions = (origin: string): string[] =>
+    getBookingDestinationOptions(bookingRoutes, origin);
 
   // Helper to refetch bookings
   const fetchBookings = async () => {
     try {
       const response = await fetch("/api/admin/booking", { credentials: 'include' });
       if (!response.ok) throw new Error("Failed to fetch bookings");
-      const data = await response.json();
+      const data: Booking[] = await response.json();
       setBookings(data);
+      return data;
     } catch (error) {
       console.error("Error fetching bookings:", error);
+      return null;
     }
   };
 
@@ -389,11 +398,43 @@ export default function BookingsManagement() {
     }
   }, [showRescheduleModal, selectedBooking]);
 
+  useEffect(() => {
+    if (!showRescheduleModal) return;
+    let cancelled = false;
+    const loadBookingRoutes = async () => {
+      setRouteOptionsError(null);
+      try {
+        const response = await fetch("/api/admin/routes", { credentials: "include" });
+        if (!response.ok) throw new Error(`Could not load booking routes (HTTP ${response.status})`);
+        const data: unknown = await response.json();
+        if (!cancelled) setBookingRoutes(getSearchableBookingRoutes(data));
+      } catch (error) {
+        console.error("Failed to load booking routes for rescheduling:", error);
+        if (!cancelled) {
+          setBookingRoutes(getSearchableBookingRoutes());
+          setRouteOptionsError("Could not load configured routes. Showing standard booking routes.");
+        }
+      }
+    };
+    loadBookingRoutes();
+    return () => {
+      cancelled = true;
+    };
+  }, [showRescheduleModal]);
+
   const filteredBookings = bookings.filter((booking) => {
     const bookingState = booking.bookingStatus?.toLowerCase();
+    const paymentState = booking.paymentStatus?.toLowerCase();
     const matchesHistoryTab =
       bookingHistoryTab === "all" ||
-      (bookingHistoryTab === "active" && bookingState !== "cancelled" && bookingState !== "nullified") ||
+      (bookingHistoryTab === "active" &&
+        bookingState !== "cancelled" &&
+        bookingState !== "nullified" &&
+        paymentState !== "pending") ||
+      (bookingHistoryTab === "pending" &&
+        paymentState === "pending" &&
+        bookingState !== "cancelled" &&
+        bookingState !== "nullified") ||
       (bookingHistoryTab === "cancelled" && bookingState === "cancelled") ||
       (bookingHistoryTab === "nullified" && bookingState === "nullified");
     if (!matchesHistoryTab) return false;
@@ -846,7 +887,16 @@ export default function BookingsManagement() {
       const currentTripId = isReturn
         ? selectedBooking?.returnTripId
         : selectedBooking?.tripId;
-      const url = `/api/trips/available-for-reschedule?routeOrigin=${encodeURIComponent(routeOrigin)}&routeDestination=${encodeURIComponent(routeDestination)}&date=${date}&currentSeats=${encodeURIComponent(currentSeats.join(','))}&excludeTripId=${currentTripId || ''}`;
+      const params = new URLSearchParams({
+        routeOrigin,
+        routeDestination,
+        date,
+        currentSeats: currentSeats.join(','),
+        excludeTripId: currentTripId || '',
+        excludeBookingId: selectedBooking?.id || '',
+        excludeReservedBy: selectedBooking?.bookingRef || '',
+      });
+      const url = `/api/trips/available-for-reschedule?${params.toString()}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('Failed to fetch trips');
       const data = await res.json();
@@ -875,9 +925,27 @@ export default function BookingsManagement() {
 
     const isChangingDeparture = selectedDepartureTripId && selectedDepartureTripId !== currentDepartureTripId;
     const isChangingReturn = selectedReturnTripId && selectedReturnTripId !== currentReturnTripId;
+    const parsedRoute = parseRouteEndpoints(selectedBooking.route);
+    const currentDestination = selectedBooking.routeDestination || parsedRoute.destination;
+    const destinationChanged =
+      changeRoute &&
+      Boolean(newRouteDestination) &&
+      newRouteDestination.toLowerCase() !== currentDestination.toLowerCase();
 
-    if (!isChangingDeparture && !isChangingReturn) {
-      alert('Please select a new trip for at least one leg');
+    if (!isChangingDeparture && !isChangingReturn && !overridePrice) {
+      alert('Select a new trip or enable a price override.');
+      return;
+    }
+    if (overridePrice && (!newTotalPrice.trim() || !Number.isFinite(Number(newTotalPrice)) || Number(newTotalPrice) < 0)) {
+      alert('Enter a valid total booking price of zero or more.');
+      return;
+    }
+    if (destinationChanged && !isChangingDeparture) {
+      alert('Select a departure trip for the new destination.');
+      return;
+    }
+    if (destinationChanged && selectedBooking.returnTrip && !isChangingReturn) {
+      alert('Select a new return trip from the new destination back to the original origin.');
       return;
     }
 
@@ -906,10 +974,10 @@ export default function BookingsManagement() {
         body.newReturnTripId = selectedReturnTripId;
         body.newReturnSeats = selectedReturnSeats;
       }
-      if (overridePrice && newTotalPrice) {
+      if (overridePrice) {
         body.newTotalPrice = Number(newTotalPrice);
       }
-      if (changeRoute && newRouteDestination) {
+      if (destinationChanged) {
         body.newRouteDestination = newRouteDestination;
       }
 
@@ -924,7 +992,12 @@ export default function BookingsManagement() {
         throw new Error(err.error || 'Reschedule failed');
       }
 
-      await fetchBookings();
+      const refreshedBookings = await fetchBookings();
+      if (refreshedBookings) {
+        setSelectedBooking(
+          refreshedBookings.find((booking) => booking.bookingRef === selectedBooking.bookingRef) || selectedBooking
+        );
+      }
       alert('Booking rescheduled successfully!');
       setShowRescheduleModal(false);
       setDepartureDatePicker('');
@@ -1031,6 +1104,23 @@ export default function BookingsManagement() {
     }
   };
 
+  const parsedSelectedRoute = selectedBooking ? parseRouteEndpoints(selectedBooking.route) : null;
+  const currentSelectedDestination =
+    selectedBooking?.routeDestination || parsedSelectedRoute?.destination || '';
+  const destinationChangeRequested =
+    changeRoute &&
+    Boolean(newRouteDestination) &&
+    newRouteDestination.toLowerCase() !== currentSelectedDestination.toLowerCase();
+  const departureTripChanged = Boolean(
+    selectedDepartureTripId && selectedDepartureTripId !== selectedBooking?.tripId
+  );
+  const returnTripChanged = Boolean(
+    selectedReturnTripId && selectedReturnTripId !== selectedBooking?.returnTripId
+  );
+  const priceOverrideInvalid =
+    overridePrice &&
+    (!newTotalPrice.trim() || !Number.isFinite(Number(newTotalPrice)) || Number(newTotalPrice) < 0);
+
   return (
     <div className="p-2 sm:p-6" style={{ backgroundColor: colors.muted, minHeight: '100vh' }}>
       <Card className="border border-gray-200 shadow-sm mb-4" style={{ backgroundColor: colors.light }}>
@@ -1055,7 +1145,14 @@ export default function BookingsManagement() {
             <div className="flex flex-wrap gap-2" role="tablist" aria-label="Booking history">
               {([
                 ["all", "All", bookings.length],
-                ["active", "Active", bookings.filter((booking) => !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase())).length],
+                ["active", "Active", bookings.filter((booking) =>
+                  !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase()) &&
+                  booking.paymentStatus?.toLowerCase() !== "pending"
+                ).length],
+                ["pending", "Pending Payment", bookings.filter((booking) =>
+                  booking.paymentStatus?.toLowerCase() === "pending" &&
+                  !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase())
+                ).length],
                 ["cancelled", "Cancelled", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "cancelled").length],
                 ["nullified", "Nullified", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "nullified").length],
               ] as const).map(([tab, label, count]) => (
@@ -2073,6 +2170,10 @@ export default function BookingsManagement() {
                       setNewRouteDestination('');
                       setAvailableDepartureTrips([]);
                       setSelectedDepartureTripId('');
+                      setSelectedDepartureSeats([]);
+                      setAvailableReturnTrips([]);
+                      setSelectedReturnTripId('');
+                      setSelectedReturnSeats([]);
                     }
                   }}
                   className="h-4 w-4 rounded border-gray-300"
@@ -2084,19 +2185,29 @@ export default function BookingsManagement() {
 
               {changeRoute && selectedBooking && (
                 <div className="mb-2">
+                  {routeOptionsError && (
+                    <p role="status" className="mb-1 text-[10px] text-amber-700">{routeOptionsError}</p>
+                  )}
                   <Select value={newRouteDestination} onValueChange={(val) => {
                     setNewRouteDestination(val);
                     setAvailableDepartureTrips([]);
                     setSelectedDepartureTripId('');
+                    setSelectedDepartureSeats([]);
+                    setAvailableReturnTrips([]);
+                    setSelectedReturnTripId('');
+                    setSelectedReturnSeats([]);
                   }}>
                     <SelectTrigger className="text-xs sm:text-sm h-9" style={{ borderColor: colors.accent }}>
                       <SelectValue placeholder="Select new destination" />
                     </SelectTrigger>
                     <SelectContent>
                       {(() => {
-                        const routeParts = selectedBooking.route.split(/ to | → |->| - /);
-                        const origin = routeParts[0]?.trim() || '';
-                        return getDestinationOptions(origin).map(dest => (
+                        const parsedRoute = parseRouteEndpoints(selectedBooking.route);
+                        const origin = selectedBooking.routeOrigin || parsedRoute.origin;
+                        const currentDestination = selectedBooking.routeDestination || parsedRoute.destination;
+                        return getDestinationOptions(origin)
+                          .filter((destination) => destination.toLowerCase() !== currentDestination.toLowerCase())
+                          .map(dest => (
                           <SelectItem key={dest} value={dest} className="text-xs sm:text-sm">{dest}</SelectItem>
                         ));
                       })()}
@@ -2125,11 +2236,11 @@ export default function BookingsManagement() {
                   disabled={!departureDatePicker || fetchingTrips || (changeRoute && !newRouteDestination)}
                   onClick={() => {
                     if (!selectedBooking) return;
-                    const routeParts = selectedBooking.route.split(/ to | → |->| - /);
-                    const origin = routeParts[0]?.trim() || '';
+                    const parsedRoute = parseRouteEndpoints(selectedBooking.route);
+                    const origin = selectedBooking.routeOrigin || parsedRoute.origin;
                     const dest = changeRoute && newRouteDestination
                       ? newRouteDestination
-                      : routeParts[1]?.trim() || '';
+                      : selectedBooking.routeDestination || parsedRoute.destination;
                     fetchAvailableTrips(origin, dest, departureDatePicker, selectedBooking.seats as string[] || [], false);
                   }}
                 >
@@ -2160,7 +2271,7 @@ export default function BookingsManagement() {
                               setExpandedDepartureTripId(trip.id);
                               setSelectedDepartureTripId(trip.id);
                               if (trip.allSeatsAvailable && selectedBooking?.seats) {
-                                setSelectedDepartureSeats(selectedBooking.seats as string[]);
+                                setSelectedDepartureSeats(trip.currentSeats || selectedBooking.seats as string[]);
                               } else {
                                 setSelectedDepartureSeats([]);
                               }
@@ -2182,7 +2293,10 @@ export default function BookingsManagement() {
                             </div>
                           </div>
                           <div className="text-[10px] sm:text-xs mt-1" style={{ color: colors.accent }}>
-                            {trip.routeName}
+                            {trip.routeOrigin} → {trip.routeDestination} · {trip.routeName}
+                          </div>
+                          <div className="text-[10px] sm:text-xs mt-1 font-semibold" style={{ color: colors.primary }}>
+                            Fare: {Number(trip.fare || 0).toFixed(2)} BWP per passenger
                           </div>
                           {!isExpanded && trip.seatConflicts?.length > 0 && (
                             <div className="text-[10px] text-amber-600 font-medium mt-1">
@@ -2223,6 +2337,11 @@ export default function BookingsManagement() {
             {selectedBooking?.returnTrip && (
               <div className="pt-3 border-t border-gray-200">
                 <h4 className="text-xs sm:text-sm font-semibold mb-2" style={{ color: colors.secondary }}>Select New Return Trip</h4>
+                {changeRoute && newRouteDestination && (
+                  <p className="mb-2 text-[10px] sm:text-xs text-amber-700">
+                    The return must run from {newRouteDestination} back to {selectedBooking.routeOrigin || parseRouteEndpoints(selectedBooking.route).origin}.
+                  </p>
+                )}
                 <div className="flex gap-2">
                   <Input
                     type="date"
@@ -2240,12 +2359,17 @@ export default function BookingsManagement() {
                     size="sm"
                     className="h-9 text-xs"
                     style={{ backgroundColor: colors.secondary }}
-                    disabled={!returnDatePicker || fetchingTrips}
+                    disabled={!returnDatePicker || fetchingTrips || (changeRoute && !newRouteDestination)}
                     onClick={() => {
                       if (!selectedBooking?.returnTrip) return;
-                      const routeParts = selectedBooking.returnTrip.route.split(/ to | → |->| - /);
-                      const origin = routeParts[0]?.trim() || '';
-                      const dest = routeParts[1]?.trim() || '';
+                      const parsedReturnRoute = parseRouteEndpoints(selectedBooking.returnTrip.route);
+                      const originalOrigin = selectedBooking.routeOrigin || parseRouteEndpoints(selectedBooking.route).origin;
+                      const origin = changeRoute && newRouteDestination
+                        ? newRouteDestination
+                        : selectedBooking.returnTrip.routeOrigin || parsedReturnRoute.origin;
+                      const dest = changeRoute && newRouteDestination
+                        ? originalOrigin
+                        : selectedBooking.returnTrip.routeDestination || parsedReturnRoute.destination;
                       fetchAvailableTrips(origin, dest, returnDatePicker, selectedBooking.returnTrip.seats as string[] || [], true);
                     }}
                   >
@@ -2277,7 +2401,7 @@ export default function BookingsManagement() {
                                 setExpandedReturnTripId(trip.id);
                                 setSelectedReturnTripId(trip.id);
                                 if (trip.allSeatsAvailable && selectedBooking?.returnTrip?.seats) {
-                                  setSelectedReturnSeats(selectedBooking.returnTrip.seats as string[]);
+                                  setSelectedReturnSeats(trip.currentSeats || selectedBooking.returnTrip.seats as string[]);
                                 } else {
                                   setSelectedReturnSeats([]);
                                 }
@@ -2299,7 +2423,10 @@ export default function BookingsManagement() {
                               </div>
                             </div>
                             <div className="text-[10px] sm:text-xs mt-1" style={{ color: colors.accent }}>
-                              {trip.routeName}
+                              {trip.routeOrigin} → {trip.routeDestination} · {trip.routeName}
+                            </div>
+                            <div className="text-[10px] sm:text-xs mt-1 font-semibold" style={{ color: colors.primary }}>
+                              Fare: {Number(trip.fare || 0).toFixed(2)} BWP per passenger
                             </div>
                             {!isExpanded && trip.seatConflicts?.length > 0 && (
                               <div className="text-[10px] text-amber-600 font-medium mt-1">
@@ -2352,6 +2479,9 @@ export default function BookingsManagement() {
               {overridePrice && (
                 <div className="pl-1">
                   <label className="block text-xs sm:text-sm font-medium mb-1" style={{ color: colors.dark }}>New Total Price (BWP)</label>
+                  <p className="mb-1 text-[10px] sm:text-xs text-gray-500">
+                    Current total: {Number(selectedBooking?.totalAmount || 0).toFixed(2)} BWP. This changes the booking total only; it does not charge or refund money.
+                  </p>
                   <Input
                     type="number"
                     placeholder="e.g. 1200"
@@ -2381,10 +2511,10 @@ export default function BookingsManagement() {
               style={{ backgroundColor: colors.primary }}
               disabled={
                 rescheduleLoading ||
-                Boolean(
-                  (!selectedDepartureTripId || selectedDepartureTripId === selectedBooking?.tripId) &&
-                  (!selectedReturnTripId || selectedReturnTripId === selectedBooking?.returnTripId)
-                ) ||
+                (!departureTripChanged && !returnTripChanged && !overridePrice) ||
+                priceOverrideInvalid ||
+                (destinationChangeRequested &&
+                  (!departureTripChanged || Boolean(selectedBooking?.returnTrip && !returnTripChanged))) ||
                 Boolean(
                   selectedDepartureTripId && selectedDepartureTripId !== selectedBooking?.tripId &&
                   selectedDepartureSeats.length !== (selectedBooking?.passengers || 0)

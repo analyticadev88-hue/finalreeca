@@ -4,6 +4,7 @@ import { verifyAdminAuth } from '@/lib/adminAuth';
 import { verifyWithCybersource } from '@/lib/cybersourceVerify';
 import * as reservationService from '@/lib/reservationService';
 import { resolveSeatSourceTripId } from '@/lib/tripParent';
+import { sendCybersourcePaymentAlert } from '@/lib/cybersourcePaymentAlert';
 
 type ReconcileResult = {
   orderId: string;
@@ -179,6 +180,17 @@ export async function POST(request: NextRequest) {
         });
       } catch (error) {
         console.warn('[CYBS-RECONCILE] Ticket email failed', booking.orderId, error);
+      }
+
+      try {
+        await sendCybersourcePaymentAlert(
+          booking.orderId,
+          booking.totalPrice,
+          'paid',
+          verification.status || 'AUTHORIZED'
+        );
+      } catch (error) {
+        console.error('[CYBS-RECONCILE] Payment alert email failed', booking.orderId, error);
       }
     }
   }

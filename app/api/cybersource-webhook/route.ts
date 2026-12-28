@@ -5,6 +5,7 @@ import * as reservationService from '@/lib/reservationService';
 import { verifyWithCybersource } from '@/lib/cybersourceVerify';
 import { releaseBookingSeats } from '@/lib/releaseBookingSeats';
 import { resolveSeatSourceTripId } from '@/lib/tripParent';
+import { sendCybersourcePaymentAlert } from '@/lib/cybersourcePaymentAlert';
 
 const releaseTemporaryReservations = async (booking: { tripId: string; returnTripId?: string | null }, orderId: string) => {
   const tripIds = [booking.tripId, booking.returnTripId].filter((tripId): tripId is string => !!tripId);
@@ -135,7 +136,10 @@ export async function POST(request: NextRequest) {
       }
 
       const update = await prisma.booking.updateMany({
-        where: { id: booking.id, paymentStatus: { not: 'paid' } },
+        where: {
+          id: booking.id,
+          paymentStatus: { notIn: ['paid', 'Paid', 'failed', 'Failed', 'cancelled', 'Cancelled'] },
+        },
         data: { paymentStatus: 'failed' },
       });
       if (update.count === 0) return NextResponse.json({ received: true, message: 'Already recorded' });
@@ -148,6 +152,11 @@ export async function POST(request: NextRequest) {
         await releaseTemporaryReservations(booking, orderId);
       } catch (err: unknown) {
         console.warn('[CYBS-WEBHOOK] Failed to clean up seat reservations for order', orderId, err);
+      }
+      try {
+        await sendCybersourcePaymentAlert(orderId, booking.totalPrice, 'failed', verification.status || notifiedStatus);
+      } catch (err: unknown) {
+        console.error('[CYBS-WEBHOOK] Failed to send payment alert email', { orderId, err });
       }
       return NextResponse.json({ received: true });
     }
@@ -200,6 +209,12 @@ export async function POST(request: NextRequest) {
         orderId,
         err instanceof Error ? err.message : err
       );
+    }
+
+    try {
+      await sendCybersourcePaymentAlert(orderId, booking.totalPrice, 'paid', verification.status || notifiedStatus);
+    } catch (err: unknown) {
+      console.error('[CYBS-WEBHOOK] Failed to send payment alert email', { orderId, err });
     }
 
     console.log(`[CYBS-WEBHOOK] Order ${orderId} marked paid via Cybersource notification`);

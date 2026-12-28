@@ -254,6 +254,14 @@
 - Payment modal: appears when proceeding to payment step
 - Both have close/back actions
 
+### Admin Bookings & CyberSource Notifications
+- Booking history separates Active, Pending Payment, Cancelled, and Nullified records; pending payments do not appear under Active.
+- Rescheduling destination choices match the customer booking routes and only select trips scheduled for the chosen date. A destination change on a return booking requires a new return trip back to the original origin.
+- Price override updates the booking's total only; it does not collect additional payment or issue a refund.
+- CyberSource server notifications are received at `/api/cybersource-webhook`. The handler verifies the transaction directly with CyberSource before updating booking status.
+- Browser confirmation and admin reconciliation use the same verified payment alert behavior, so only the process that first records the payment sends the alert.
+- Verified payment success and final failure alerts go separately to `tickets@reecatravel.co.bw` and `toporapula@gmail.com`; emails contain booking reference, amount, and gateway status only.
+
 ### ✅ Navigation
 - Back buttons throughout journey
 - Theme toggle always visible (header)
@@ -273,6 +281,8 @@ When making design changes, verify these still work:
 - [ ] Hire modal can be triggered and closed
 - [ ] Agent/consultant logout works (both API calls execute)
 - [ ] Payment flow doesn't skip to success without completion
+- [ ] Pending, cancelled, and nullified bookings remain separated from Active
+- [ ] CyberSource alerts are sent once for each verified payment outcome
 - [ ] Request form shows for `bus.isRequest === true` buses
 - [ ] Passenger groups correctly pair adjacent seats when neighbourFree enabled
 - [ ] Page doesn't show conflicting states (e.g., hero + booking flow at same time)

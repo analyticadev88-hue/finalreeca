@@ -2,12 +2,10 @@ import { Resend } from "resend";
 import nodemailer from "nodemailer";
 import { render } from "@react-email/render";
 
-// Utility to try sending email using Resend or Nodemailer
-export async function trySendEmail(to: string | string[], subject: string, reactTemplate: any) {
+export async function trySendHtmlEmail(to: string | string[], subject: string, html: string) {
   const apiKey = process.env.RESEND_API_KEY;
   const sender = process.env.SENDER_EMAIL || 'REECA TRAVEL <tickets@reecatravel.co.bw>';
-
-  const html = await render(reactTemplate);
+  let resendError: string | undefined;
 
   // 1. Try Resend if configured
   if (apiKey) {
@@ -19,9 +17,15 @@ export async function trySendEmail(to: string | string[], subject: string, react
         subject,
         html,
       });
-      return { ok: true, id: resp?.data?.id };
+      if (resp.error) {
+        resendError = resp.error.message;
+        console.error('Resend email send failed', resendError);
+      } else {
+        return { ok: true, id: resp?.data?.id };
+      }
     } catch (err: any) {
-      console.error('Resend email send failed', err?.message || err);
+      resendError = err instanceof Error ? err.message : 'Resend email send failed';
+      console.error('Resend email send failed', resendError);
       // Fall through to nodemailer below if also configured
     }
   }
@@ -58,6 +62,12 @@ export async function trySendEmail(to: string | string[], subject: string, react
     }
   }
 
+  if (resendError) return { ok: false, error: resendError };
   console.warn('No email provider configured: set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS');
   return { ok: false, error: 'No email provider configured' };
+}
+
+// Utility to try sending email using Resend or Nodemailer
+export async function trySendEmail(to: string | string[], subject: string, reactTemplate: any) {
+  return trySendHtmlEmail(to, subject, await render(reactTemplate));
 }

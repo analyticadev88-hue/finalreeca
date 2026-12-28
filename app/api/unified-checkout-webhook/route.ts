@@ -4,6 +4,7 @@ import * as reservationService from '@/lib/reservationService';
 import { extractTransactionId, verifyWithCybersource } from '@/lib/cybersourceVerify';
 import { releaseBookingSeats } from '@/lib/releaseBookingSeats';
 import { resolveSeatSourceTripId } from '@/lib/tripParent';
+import { sendCybersourcePaymentAlert } from '@/lib/cybersourcePaymentAlert';
 
 const releaseTemporaryReservations = async (booking: { tripId: string; returnTripId?: string | null }, orderId: string) => {
   const tripIds = [booking.tripId, booking.returnTripId].filter((tripId): tripId is string => !!tripId);
@@ -79,6 +80,11 @@ export async function POST(request: NextRequest) {
       } catch (err: unknown) {
         console.warn('Failed to clean up seat reservations for order', orderId, err);
       }
+      try {
+        await sendCybersourcePaymentAlert(orderId, booking.totalPrice, 'paid', verification.status || 'AUTHORIZED');
+      } catch (err: unknown) {
+        console.error('[CYBS-CONFIRMATION] Failed to send payment alert email', { orderId, err });
+      }
 
       return NextResponse.json({ success: true, message: 'Payment verified and recorded' });
     }
@@ -102,7 +108,10 @@ export async function POST(request: NextRequest) {
       }
 
       const update = await prisma.booking.updateMany({
-        where: { id: booking.id, paymentStatus: { not: 'paid' } },
+        where: {
+          id: booking.id,
+          paymentStatus: { notIn: ['paid', 'Paid', 'failed', 'Failed', 'cancelled', 'Cancelled'] },
+        },
         data: { paymentStatus: outcome },
       });
       if (update.count === 0) {
@@ -119,6 +128,11 @@ export async function POST(request: NextRequest) {
         await releaseTemporaryReservations(booking, orderId);
       } catch (err: unknown) {
         console.warn('Failed to clean up seat reservations for order', orderId, err);
+      }
+      try {
+        await sendCybersourcePaymentAlert(orderId, booking.totalPrice, 'failed', verification.status || outcome.toUpperCase());
+      } catch (err: unknown) {
+        console.error('[CYBS-CONFIRMATION] Failed to send payment alert email', { orderId, err });
       }
       return NextResponse.json({ success: true, message: `Payment ${outcome}; seats released` });
     }
