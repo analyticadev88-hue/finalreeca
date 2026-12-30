@@ -255,7 +255,7 @@
 - Both have close/back actions
 
 ### Admin Bookings & CyberSource Notifications
-- Booking history separates Active, Pending Payment, Cancelled, and Nullified records; pending payments do not appear under Active.
+- Booking history separates Confirmed/Completed, Pending Payment, Cancelled, and Nullified records. Nullified bookings are excluded from All and only appear in the Nullified tab until their trip day has passed.
 - Rescheduling destination choices match the customer booking routes and only select trips scheduled for the chosen date. A destination change on a return booking requires a new return trip back to the original origin.
 - Price override updates the booking's total only; it does not collect additional payment or issue a refund.
 - CyberSource server notifications are received at `/api/cybersource-webhook`. The handler verifies the transaction directly with CyberSource before updating booking status.

@@ -33,6 +33,16 @@ function parseRouteEndpoints(route: string): { origin: string; destination: stri
   return { origin: parts[0]?.trim() || '', destination: parts[1]?.trim() || '' };
 }
 
+function hasTripDayPassed(date: Date | string): boolean {
+  const tripDate = new Date(typeof date === "string" ? date : date.getTime());
+  if (Number.isNaN(tripDate.getTime())) return false;
+  tripDate.setHours(0, 0, 0, 0);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return tripDate < today;
+}
+
 interface Passenger {
   name: string;
   seat: string;
@@ -93,7 +103,7 @@ interface Booking {
   addons?: BookingAddonItem[];
 }
 
-type BookingHistoryTab = "all" | "active" | "pending" | "cancelled" | "nullified";
+type BookingHistoryTab = "all" | "confirmed" | "pending" | "cancelled" | "nullified";
 
 type PaymentActivity = {
   id: string;
@@ -426,17 +436,18 @@ export default function BookingsManagement() {
     const bookingState = booking.bookingStatus?.toLowerCase();
     const paymentState = booking.paymentStatus?.toLowerCase();
     const matchesHistoryTab =
-      bookingHistoryTab === "all" ||
-      (bookingHistoryTab === "active" &&
-        bookingState !== "cancelled" &&
-        bookingState !== "nullified" &&
+      (bookingHistoryTab === "all" && bookingState !== "nullified") ||
+      (bookingHistoryTab === "confirmed" &&
+        ["confirmed", "completed"].includes(bookingState || "") &&
         paymentState !== "pending") ||
       (bookingHistoryTab === "pending" &&
         paymentState === "pending" &&
         bookingState !== "cancelled" &&
         bookingState !== "nullified") ||
       (bookingHistoryTab === "cancelled" && bookingState === "cancelled") ||
-      (bookingHistoryTab === "nullified" && bookingState === "nullified");
+      (bookingHistoryTab === "nullified" &&
+        bookingState === "nullified" &&
+        !hasTripDayPassed(booking.date));
     if (!matchesHistoryTab) return false;
 
     const term = searchTerm.toLowerCase();
@@ -1144,9 +1155,9 @@ export default function BookingsManagement() {
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap gap-2" role="tablist" aria-label="Booking history">
               {([
-                ["all", "All", bookings.length],
-                ["active", "Active", bookings.filter((booking) =>
-                  !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase()) &&
+                ["all", "All", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() !== "nullified").length],
+                ["confirmed", "Confirmed / Completed", bookings.filter((booking) =>
+                  ["confirmed", "completed"].includes(booking.bookingStatus?.toLowerCase()) &&
                   booking.paymentStatus?.toLowerCase() !== "pending"
                 ).length],
                 ["pending", "Pending Payment", bookings.filter((booking) =>
@@ -1154,7 +1165,10 @@ export default function BookingsManagement() {
                   !["cancelled", "nullified"].includes(booking.bookingStatus?.toLowerCase())
                 ).length],
                 ["cancelled", "Cancelled", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "cancelled").length],
-                ["nullified", "Nullified", bookings.filter((booking) => booking.bookingStatus?.toLowerCase() === "nullified").length],
+                ["nullified", "Nullified", bookings.filter((booking) =>
+                  booking.bookingStatus?.toLowerCase() === "nullified" &&
+                  !hasTripDayPassed(booking.date)
+                ).length],
               ] as const).map(([tab, label, count]) => (
                 <Button
                   key={tab}
