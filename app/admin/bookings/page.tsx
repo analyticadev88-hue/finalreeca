@@ -1907,7 +1907,6 @@ export default function BookingsManagement() {
                     <span className="font-semibold" style={{ color: colors.dark }}>{selectedBooking.paymentStatus}</span>
                     {selectedBooking.paymentMethod?.toLowerCase().includes('cyber') &&
                       selectedBooking.paymentStatus?.toLowerCase() !== 'paid' && (
-                      <>
                         <Button
                           size="sm"
                           variant="outline"
@@ -1917,6 +1916,10 @@ export default function BookingsManagement() {
                         >
                           {reconcileLoading ? "Checking..." : "Check CyberSource"}
                         </Button>
+                      )}
+                    {selectedBooking.paymentStatus?.trim().toLowerCase() !== "paid" &&
+                      !selectedBooking.nullifiedAt &&
+                      selectedBooking.bookingStatus?.toLowerCase() !== "nullified" && (
                         <Button
                           size="sm"
                           className="ml-1 text-xs h-7 px-3"
@@ -1926,8 +1929,7 @@ export default function BookingsManagement() {
                         >
                           {markPaidLoading ? <span className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin inline-block"></span> : "Mark as Paid"}
                         </Button>
-                      </>
-                    )}
+                      )}
                     <Button
                       size="sm"
                       variant="outline"

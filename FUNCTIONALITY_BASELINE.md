@@ -256,6 +256,7 @@
 
 ### Admin Bookings & CyberSource Notifications
 - Booking history separates Confirmed/Completed, Pending Payment, Cancelled, and Nullified records. Nullified bookings are excluded from All and only appear in the Nullified tab until their trip day has passed.
+- Admins can manually mark any unpaid, non-nullified booking as paid regardless of payment method; the action is recorded in payment activity. CyberSource checks remain specific to CyberSource bookings.
 - Rescheduling destination choices match the customer booking routes and only select trips scheduled for the chosen date. A destination change on a return booking requires a new return trip back to the original origin.
 - Price override updates the booking's total only; it does not collect additional payment or issue a refund.
 - CyberSource server notifications are received at `/api/cybersource-webhook`. The handler verifies the transaction directly with CyberSource before updating booking status.
